@@ -1,5 +1,5 @@
 import type { StreamChatClient } from '../api/StreamClient';
-import type { EnablableTool, GatewayStreamClient } from '../api/GatewayStreamClient';
+import type { GatewayStreamClient } from '../api/GatewayStreamClient';
 import type {
     AttachedFile,
     ConversationFile,
@@ -135,7 +135,7 @@ export interface ChatSnapshot {
 
     // --- Tools ---
     registeredTools: Record<string, ToolConfig>;
-    enablableTools: EnablableTool[];
+    /** The tools the next jobs offer from their first step (`enabled_tool_ids`), as `setEnabledToolIds` set them. */
     enabledToolIds: string[];
     handledToolSlugs: string[];
 }
@@ -236,6 +236,7 @@ export interface ChatActions {
     /** Copies the provider's `conversationLink` for the open conversation; nothing without one. */
     copyConversationLink: () => void;
 
+    /** Name the tools the next jobs offer from their first step (`enabled_tool_ids`); the full list each time. */
     setEnabledToolIds: (toolIds: string[]) => void;
 
     focusComposer: () => void;
