@@ -49,6 +49,7 @@ export interface ChatIcons {
     link: React.ReactNode;
     close: React.ReactNode;
     attach: React.ReactNode;
+    /** @deprecated Shown nowhere since 4.6: the composer's tools menu went with the platform's `GET /v1/user/tools/enablable`. */
     tools: React.ReactNode;
     mic: React.ReactNode;
     send: React.ReactNode;

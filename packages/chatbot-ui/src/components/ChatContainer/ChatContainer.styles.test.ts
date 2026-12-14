@@ -468,7 +468,6 @@ describe('the chat frame and its inner layout name no physical side', () => {
         '../ConversationDrawer/ConversationDrawer.css',
         '../MainChat/MainChat.css',
         '../Composer/Composer.css',
-        '../ToolToggles/ToolToggles.css',
         '../UsageIndicator/UsageIndicator.css',
         '../CreditUsage/CreditUsageDialog.css',
         '../BlinkingIndicator/BlinkingIndicator.css',

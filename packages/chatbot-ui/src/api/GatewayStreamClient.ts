@@ -99,30 +99,6 @@ export interface ChatAgent {
 }
 
 /**
- * A tool the caller may switch on for a job.
- *
- * Returned by ``GET /v1/user/tools/enablable`` — only the ``user_enabled_*``
- * types, because those are the ones absent from a job's tool snapshot unless
- * their UUID is named in ``enabled_tool_ids``. Always-on tools are not listed:
- * they are in every snapshot regardless, so a switch for one would do nothing.
- */
-export interface EnablableTool {
-    /** The value to pass to {@link GatewayStreamClient.setEnabledToolIds}. */
-    uuid: string;
-    slug: string;
-    name: string;
-    description: string | null;
-    /** ``user_enabled_backend_side`` | ``user_enabled_client_side``. */
-    type: string;
-    /**
-     * ``kafka`` | ``inline`` | ``client``. Decides who must be ready for the
-     * call: a ``client`` tool executes in the host application, so switching one
-     * on without a registered handler suspends the run until its TTL expires.
-     */
-    dispatch_mode: string;
-}
-
-/**
  * Where the active conversation is parked so it outlives the client object.
  *
  * It used to live only as an instance field. Any replacement of the instance —
@@ -433,7 +409,7 @@ export class GatewayStreamClient implements StreamChatClient {
      * on request and never sent with a message. See {@link setSkills}.
      */
     private skills: ClientSkillDefinition[] = [];
-    /** UUIDs of user-enabled tools switched on for this caller's jobs. */
+    /** UUIDs of the tools this caller's jobs offer from their first step. */
     private enabledToolIds: string[] = [];
 
     /**
@@ -652,37 +628,17 @@ export class GatewayStreamClient implements StreamChatClient {
     }
 
     /**
-     * List the tools this caller may switch on, for the given agent.
+     * Name the tools this caller's jobs offer from their first step.
      *
-     * Pass the agent id to get only what that agent's policy allows; omit it for
-     * a job sent without one (central mode), where any active user-enabled tool
-     * may be requested.
-     */
-    async listEnablableTools(agentId?: string | null): Promise<EnablableTool[]> {
-        const query = agentId ? `?agent_id=${encodeURIComponent(agentId)}` : '';
-        const response = await netFetch(
-            `${this.gatewayUrl}/v1/user/tools/enablable${query}`,
-            { headers: { 'Authorization': `Bearer ${this.token ?? ''}` } }
-        );
-        if (!response.ok) {
-            throw new Error(
-                `[GatewayStreamClient] listing enablable tools failed with ${response.status}`
-            );
-        }
-        const payload = await response.json();
-        return payload?.data?.tools ?? [];
-    }
-
-    /**
-     * Choose which user-enabled tools this caller's jobs may use.
+     * These UUIDs ride on every subsequent job as ``enabled_tool_ids``, which
+     * the Gateway reads as the tools a central run offers from its first step
+     * rather than leaving the model to find them (``jobs.job_tools.preloaded``).
+     * Until 2026-12-08 they switched on the ``user_enabled_*`` tools, which the
+     * platform removed with ``GET /v1/user/tools/enablable`` and, with it, this
+     * library's tools menu (4.6).
      *
-     * These UUIDs ride on every subsequent job as ``enabled_tool_ids``. A
-     * ``user_enabled_*`` tool the caller does not name is left out of the job's
-     * tool snapshot entirely, so the model is never shown it — enabling is not a
-     * UI preference, it is what makes the tool exist for the run.
-     *
-     * Set it to the full selection each time, not a delta: the list replaces the
-     * previous one, which is what makes turning a switch *off* work.
+     * Set it to the full list each time, not a delta: the list replaces the
+     * previous one.
      */
     setEnabledToolIds(toolIds: string[]) {
         this.enabledToolIds = [...toolIds];
@@ -1148,7 +1104,7 @@ export class GatewayStreamClient implements StreamChatClient {
             body.append('file_ids', fileIds.join(','));
         }
 
-        // User-enabled tools the caller switched on. Repeated field, one append
+        // The tools the job offers from its first step. Repeated field, one append
         // per id — the gateway reads `enabled_tool_ids` as a list, so joining
         // them into one comma-separated value would arrive as a single
         // unparseable "uuid,uuid" string.

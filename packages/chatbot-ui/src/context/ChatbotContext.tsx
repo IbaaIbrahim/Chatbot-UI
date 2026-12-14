@@ -1,7 +1,7 @@
 import React from 'react';
 import { netFetch, configureLocalNetworkAccess, warnIfLocalNetworkUrl } from '../common/localNetwork';
 import { StreamClient, StreamChatClient } from '../api/StreamClient';
-import { GatewayStreamClient, EnablableTool } from '../api/GatewayStreamClient';
+import { GatewayStreamClient } from '../api/GatewayStreamClient';
 import { StorageClient, StorageRequestError } from '../api/StorageClient';
 import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
@@ -37,20 +37,6 @@ import type {
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
 
 /**
- * Where the user's tool switches are kept, across page loads and screens.
- *
- * One key since 4.0. Until then it was one key per agent (`…:<agent uuid>`,
- * `…:__agentless__` when none was picked), because the picker changed which
- * tools a job could have. With no picker, almost every job is sent without an
- * agent, so the agentless key is the selection the user actually made; it is
- * read once, when the new key has never been written, and removed by the
- * first write. The per-agent keys are left alone: they belong to a choice the
- * user can no longer make.
- */
-const TOOL_SELECTION_STORAGE_KEY = 'chatbot-ui:enabled-tools';
-const LEGACY_TOOL_SELECTION_STORAGE_KEY = 'chatbot-ui:enabled-tools:__agentless__';
-
-/**
  * When to read the list again after a new thread's first turn, for its title.
  *
  * The Gateway names a thread from its first turn after that turn ends — the
@@ -60,38 +46,6 @@ const LEGACY_TOOL_SELECTION_STORAGE_KEY = 'chatbot-ui:enabled-tools:__agentless_
  * one; past the second the title appears on the next read anyway.
  */
 const TITLE_REFRESH_DELAYS_MS = [3000, 8000];
-
-function readStoredToolIds(): string[] {
-    try {
-        const raw = window.localStorage.getItem(TOOL_SELECTION_STORAGE_KEY)
-            ?? window.localStorage.getItem(LEGACY_TOOL_SELECTION_STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : null;
-        return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string') : [];
-    } catch {
-        return [];
-    }
-}
-
-/**
- * Save the switches this page changed without forgetting the ones it cannot see.
- *
- * Pages do not all list the same tools: a screen whose client is bound to one
- * agent lists only what that agent's policy allows, while a chat sent without
- * one (central mode) lists every active user-enabled tool. With one key for
- * both, writing `next` alone would let the narrower page wipe every selection
- * outside its list the moment the user touched one switch, and the root chat
- * would come back with its tools off after a visit to it. Only what this page
- * lists is its to change; every stored id outside that list is kept as it was.
- */
-function writeStoredToolIds(next: string[], listedIds: ReadonlySet<string>): void {
-    try {
-        const keptUnseen = readStoredToolIds().filter(id => !listedIds.has(id) && !next.includes(id));
-        window.localStorage.setItem(TOOL_SELECTION_STORAGE_KEY, JSON.stringify([...next, ...keptUnseen]));
-        window.localStorage.removeItem(LEGACY_TOOL_SELECTION_STORAGE_KEY);
-    } catch {
-        // Storage full or unavailable
-    }
-}
 
 const CONFIG_GROUPS = ['icons', 'header', 'composer', 'sidebar', 'greeting', 'markdown'] as const;
 const CONFIG_LISTS = ['suggestions', 'quickActions', 'featureCards'] as const;
@@ -423,10 +377,10 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         }
     }, [activeClient, blockLanguagesKey]);
 
-    // --- Tools the user may switch on per conversation ---
-    const [enablableTools, setEnablableTools] = useState<EnablableTool[]>([]);
+    // --- The tools a job offers from its first step, as the host names them ---
+    // Until 4.6 also the user's switches in the composer's tools menu, listed by
+    // `GET /v1/user/tools/enablable`, which the platform removed on 2026-12-08.
     const [enabledToolIds, setEnabledToolIds] = useState<string[]>([]);
-    const toolsMenuEnabled = resolvedConfig.composer.tools;
 
     const handledToolSlugs = useMemo(
         () =>
@@ -436,51 +390,13 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         [registeredTools]
     );
 
-    /**
-     * The list follows the client's agent, read when this runs rather than held
-     * as state. Since 4.0 the agent is a binding the host makes on the client
-     * — `config.agentId` or `setAgentId()` before the provider first sees it —
-     * not a choice the user makes in the chat, so nothing in here changes it
-     * and there is nothing to re-list on. Without one (central mode) the
-     * Gateway lists every active user-enabled tool.
-     */
-    useEffect(() => {
-        if (!toolsMenuEnabled || !activeClient || !('listEnablableTools' in activeClient)) {
-            return;
-        }
-        let cancelled = false;
-        const client = activeClient as GatewayStreamClient;
-        client
-            .listEnablableTools(client.getAgentId?.() ?? null)
-            .then(listed => {
-                if (cancelled) return;
-                setEnablableTools(listed);
-                const allowed = new Set(listed.map(t => t.uuid));
-                setEnabledToolIds(readStoredToolIds().filter(id => allowed.has(id)));
-            })
-            .catch(error => {
-                if (cancelled) return;
-                console.error('[ChatbotProvider] listing enablable tools failed', error);
-                setEnablableTools([]);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [activeClient, toolsMenuEnabled]);
-
     useEffect(() => {
         if (activeClient && 'setEnabledToolIds' in activeClient) {
             (activeClient as GatewayStreamClient).setEnabledToolIds(enabledToolIds);
         }
     }, [activeClient, enabledToolIds]);
 
-    const changeEnabledToolIds = useCallback(
-        (next: string[]) => {
-            setEnabledToolIds(next);
-            writeStoredToolIds(next, new Set(enablableTools.map(tool => tool.uuid)));
-        },
-        [enablableTools]
-    );
+    const changeEnabledToolIds = useCallback((next: string[]) => setEnabledToolIds([...next]), []);
 
     // --- The turn ---
     const {
@@ -837,7 +753,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         search,
 
         registeredTools,
-        enablableTools,
         enabledToolIds,
         handledToolSlugs,
     };
