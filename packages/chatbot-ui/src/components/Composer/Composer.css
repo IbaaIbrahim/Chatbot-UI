@@ -369,11 +369,6 @@
 
 
 
-/* The active-tool count is positioned against the button. */
-.cb-tools-btn {
-    position: relative;
-}
-
 /* === Compact density ===
  *
  * Once a conversation has messages the transcript is what the user reads, and

@@ -4,7 +4,6 @@ import { AttachedFile } from '../../api/types';
 import { netFetch } from '../../common/localNetwork';
 import { formatLabel, type LabelKey } from '../../common/labels';
 import { describeLabelledError } from '../../common/i18n';
-import { ToolToggles, hasRunnableTools } from '../ToolToggles/ToolToggles';
 import { UsageIndicator } from '../UsageIndicator/UsageIndicator';
 import { CreditNotice } from '../CreditNotice/CreditNotice';
 import { useStableId } from '../../common/useStableId';
@@ -37,7 +36,10 @@ export interface ComposerProps {
     disabled?: boolean;
     /** Overrides `labels.composerPlaceholder` for this composer only. */
     placeholder?: string;
-    /** Where the tools menu opens relative to the composer. */
+    /**
+     * @deprecated No effect since 4.6: the tools menu went with the platform's
+     * `GET /v1/user/tools/enablable`. Accepted so a host passing it still builds.
+     */
     toolMenuPlacement?: 'above' | 'center';
     className?: string;
 }
@@ -81,14 +83,10 @@ const ComposerUsage: React.FC = () => {
 export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     disabled: disabledProp,
     placeholder: placeholderProp,
-    toolMenuPlacement = 'above',
     className = '',
 }, ref) => {
     const storageApiUrl = useChatState(s => s.storageApiUrl);
     const accessToken = useChatState(s => s.accessToken);
-    const tools = useChatState(s => s.enablableTools);
-    const enabledToolIds = useChatState(s => s.enabledToolIds);
-    const handledToolSlugs = useChatState(s => s.handledToolSlugs);
     const registeredTools = useChatState(s => s.registeredTools);
     const isBusy = useChatState(s => s.isThinking || s.isResuming);
     const isStopping = useChatState(s => s.isStopping);
@@ -116,9 +114,6 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     // Whether a compact composer has given its text the full width. See adjustHeight.
     const [multiline, setMultiline] = useState(false);
 
-    const [toolMenuOpen, setToolMenuOpen] = useState(false);
-    const showToolsButton = composerConfig.tools && hasRunnableTools(tools, handledToolSlugs);
-    const activeToolCount = enabledToolIds.length;
     const [input, setInput] = useState('');
     const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
     const attachedFilesRef = useRef<AttachedFile[]>(attachedFiles);
@@ -432,17 +427,6 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                 </div>
             )}
 
-            {showToolsButton && toolMenuOpen && (
-                <ToolToggles
-                    onClose={() => setToolMenuOpen(false)}
-                    tools={tools}
-                    enabledIds={enabledToolIds}
-                    onChange={actions.setEnabledToolIds}
-                    handledSlugs={handledToolSlugs}
-                    placement={toolMenuPlacement}
-                />
-            )}
-
             <CreditNotice id={creditNoticeId} />
 
             <div className="cb-composer-input-wrapper">
@@ -541,28 +525,6 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                                         {icons.attach}
                                     </button>
                                 </>
-                            )}
-
-                            {showToolsButton && (
-                                <button
-                                    type="button"
-                                    className={
-                                        'cb-action-btn cb-tools-btn'
-                                        + (toolMenuOpen ? ' active-state' : '')
-                                        + (activeToolCount > 0 ? ' active-icon' : '')
-                                    }
-                                    onClick={() => setToolMenuOpen(open => !open)}
-                                    disabled={disabled}
-                                    title={labels.tools}
-                                    aria-label={labels.tools}
-                                    aria-haspopup="true"
-                                    aria-expanded={toolMenuOpen}
-                                >
-                                    {icons.tools}
-                                    {activeToolCount > 0 && (
-                                        <span className="cb-action-btn-badge">{format.number(activeToolCount)}</span>
-                                    )}
-                                </button>
                             )}
                         </div>
 

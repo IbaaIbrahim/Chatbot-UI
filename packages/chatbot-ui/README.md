@@ -111,7 +111,7 @@ call re-renders on every change unless it is paired with an equality function;
 | `renamingSupported` | The client can rename conversations (`renameConversation`). |
 | `isLoadingConversations`, `isLoadingMore`, `hasMore` | The list's paging. |
 | `search` | `{ query, results, isSearching }` — the active search, if any. |
-| `registeredTools`, `enablableTools`, `enabledToolIds`, `handledToolSlugs` | Tools: the host's handlers, the user-switchable tools and which are on. |
+| `registeredTools`, `enabledToolIds`, `handledToolSlugs` | Tools: the host's handlers, the tools the next jobs offer from their first step (`enabled_tool_ids`), and the slugs the host handles. *Until 4.6 also `enablableTools`, the tools menu's list.* |
 
 ## Acting: `useChatActions`
 
@@ -146,7 +146,7 @@ closure to capture: every call acts on the current state.
 | `refreshConversations()`, `loadMoreConversations()` | The list. |
 | `copyConversationId()` | Copies the active conversation's id. |
 | `copyConversationLink()` | Copies the provider's `conversationLink` for the active conversation; nothing without one. |
-| `setEnabledToolIds(ids)` | Switches user-enablable tools on or off. Saved in `localStorage` (`chatbot-ui:enabled-tools`); ids this screen does not list are kept as they were, so a screen with fewer tools cannot switch off the others. |
+| `setEnabledToolIds(ids)` | Names the tools the next jobs offer from their first step (`enabled_tool_ids`), the full list each time. *Until 4.6 the user's switches in the tools menu, saved in `localStorage` (`chatbot-ui:enabled-tools`); nothing is saved now.* |
 | `focusComposer()` | Focuses the composer, unless the user is already typing somewhere. |
 | `setComposerText(text)` | Replaces the composer's text and focuses it — to prefill a prompt from a page button. Leaves the Artifacts view, which stands where the composer is. |
 
@@ -596,7 +596,7 @@ Its text is the `standing*` labels, plus `edit`, `cancel`, `retry`, `close` and
 | Key | Default | Shows when |
 | --- | --- | --- |
 | `attachments` | `true` | The attach button; uploading needs `storageApiUrl` and `accessToken`. It takes images (JPEG, PNG, GIF, WebP), PDF, plain text, CSV, Word (`.docx`) and Excel (`.xlsx`, `.xls`) — the storage API's upload types, kept in `UPLOADABLE_TYPES` (`src/common/attachmentUtils.ts`). A file the browser gives no type, or one not in that list (`application/wps-office.xlsx` on Linux with WPS Office), is judged by its extension. *Until 4.5.3, no Word or Excel.* |
-| `tools` | `true` | The tools menu, when there are user-switchable tools (those the client's agent allows, when it has one). `false` also skips fetching them. |
+| `tools` | — | No effect since 4.6, accepted so a host passing it still builds. *Until 4.6 the tools menu of user-switchable tools, which the platform listed through `GET /v1/user/tools/enablable` until it removed that route on 2026-12-08.* |
 | `density` | `'auto'` | Not a control: how much room the composer takes — see below. |
 | `usage` | `true` | The consumption indicator under the composer: a ring for the context window, and the conversation's total credits beside it (*until 4.0, the window's percentage, or the latest turn's credits*). |
 | `usageDetails` | `true` | The breakdown card the indicator opens on click. `false` leaves the ring and the total with nothing to open: `config={{ composer: { usageDetails: false } }}`. |
@@ -1034,7 +1034,7 @@ left behind for the next screen:
 | different compact suggestions | `{ suggestions: [...] }` |
 | another composer placeholder | `{ labels: { composerPlaceholder: '…' } }` |
 | no sidebar | `{ sidebar: { enabled: false } }` |
-| no microphone, attachments or tools menu | `{ composer: { mic: false, attachments: false, tools: false } }` |
+| no microphone or attachments | `{ composer: { mic: false, attachments: false } }` |
 
 ```tsx
 // A module constant: the same object on every render.
@@ -1474,7 +1474,6 @@ token:
 | `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. A job without `agent_id` carries `host_catalogue=true` (and no `client_tools`); one with an agent carries `client_tools`. Every job carries `block_languages` (a JSON array) when the page draws rich blocks. |
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
-| `GET tools/enablable` | The tools menu (`?agent_id=` when the client has an agent). |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
 | `GET conversations?limit&offset&q&starred` | Recents, Starred and search. Items carry `starred_at` on a Gateway that supports starring. |
 | `GET conversations/{id}` | Opening a conversation. |
@@ -1503,7 +1502,7 @@ which supplies the design tokens and theme without the frame:
 | `ConversationSidebar` | `embedded` (a column the host placed: no collapse button, and a pick does not close it), `className`, `style` |
 | `MainChat` | `emptyComposer` (centred under the greeting while empty), `className`, `style` |
 | `WelcomeScreen` | `composer` |
-| `Composer` | `disabled`, `placeholder`, `toolMenuPlacement` (`'above'` / `'center'`), `className` |
+| `Composer` | `disabled`, `placeholder`, `className` (`toolMenuPlacement` is accepted and ignored since 4.6) |
 | `CreditUsageDialog` | none — draws itself while `isCreditUsageOpen`, covering its nearest positioned ancestor |
 | `StandingContextDialog` | none — draws itself while `isStandingContextOpen`, covering its nearest positioned ancestor (since 4.4) |
 | `CreditNotice` | `id`, `className` — the composer's credit notice, drawn while `creditAlert` is set; `Composer` already has it (since 4.3) |
@@ -1576,10 +1575,8 @@ client.setAgentId(CHECKLIST_AGENT_ID);
 - **Bind it before the provider first sees the client.** Every job then carries
   `agent_id` and runs exactly that agent, as before 4.0, with every `tools` entry
   that has a `definition` sent along as `client_tools` (an agent's run offers its
-  whole tool set, so it needs them up front). The tools menu is listed
-  once, for the agent the client has at that moment
-  (`GET tools/enablable?agent_id=…`); a later `setAgentId` changes what the next
-  job sends, not the list.
+  whole tool set, so it needs them up front). A later `setAgentId` changes what
+  the next job sends.
 - **Not persisted.** The client parks its conversation in `sessionStorage`
   (`chatbot-ui.active-session`) so a remount continues the thread, but not the
   agent. That key is per tab, shared by every client in it, and a restored agent
@@ -2127,6 +2124,32 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 4.5 (4.6)
+
+**Not published yet** (2026-12-14): npm has 4.5.5, and `package.json` still says
+4.5.5; the release bumps it.
+
+**The composer's tools menu is gone** (2026-12-14). It listed the platform's
+user-enabled tools through `GET /v1/user/tools/enablable`, which the platform
+removed on 2026-12-08 with the last of those tools (the Gateway README,
+"Discovering enablable tools (removed)"). 4.5 still asked for the list when the
+provider mounted, so every chat logged a 404 for a menu that could only be
+empty; 4.6 makes no such request.
+
+- **Removed:** `GatewayStreamClient.listEnablableTools`, the `EnablableTool`
+  type, the `ToolToggles` component with `ToolTogglesProps` and
+  `hasRunnableTools`, and the `enablableTools` state. A host that read them got
+  an empty list since 2026-12-08; drop the reads.
+- **Accepted, no effect:** `config.composer.tools`, `Composer`'s
+  `toolMenuPlacement`, `labels.tools` and `icons.tools`, so a host passing them
+  still builds. A host setting `composer: { tools: false }` only to stop the
+  404 can drop it once it is on 4.6.
+- **Kept, reworded:** `enabledToolIds` and `setEnabledToolIds` still put
+  `enabled_tool_ids` on every job, which the Gateway now reads as the tools a
+  central run offers from its first step. Nothing sets them for the user any
+  more, and the selection the menu saved in `localStorage`
+  (`chatbot-ui:enabled-tools`) is no longer read or written.
 
 ## Migrating from 4.1 (4.2)
 

@@ -74,7 +74,7 @@ const ChatAppLayout: React.FC<ChatAppLayoutProps> = ({
 
     const composer = (
         <div className="cb-composer-stack">
-            <Composer toolMenuPlacement={isEmptyFullscreen ? 'center' : 'above'} />
+            <Composer />
         </div>
     );
 
