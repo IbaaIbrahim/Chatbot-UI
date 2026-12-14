@@ -131,6 +131,7 @@ export interface ChatLabels extends DeprecatedLabels {
     uploadNeedsStorageUrl: string;
     uploadNeedsToken: string;
     uploadFailed: string;
+    /** @deprecated Shown nowhere since 4.6: the composer's tools menu went with the platform's `GET /v1/user/tools/enablable`. */
     tools: string;
     voiceInput: string;
     send: string;

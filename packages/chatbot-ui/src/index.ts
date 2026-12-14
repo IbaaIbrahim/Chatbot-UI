@@ -100,8 +100,6 @@ export * from './components/BlinkingIndicator/BlinkingIndicator';
 export * from './components/ToolInvocation/ToolInvocation';
 export { ToolActionControl } from './components/ToolInvocation/ToolInvocation';
 export * from './components/ConfirmButtons/ConfirmButtons';
-export { ToolToggles, hasRunnableTools } from './components/ToolToggles/ToolToggles';
-export type { ToolTogglesProps } from './components/ToolToggles/ToolToggles';
 export * from './components/MessageActions/MessageActions';
 export * from './components/BranchNavigator/BranchNavigator';
 export * from './components/AuthenticatedImage/AuthenticatedImage';
@@ -174,7 +172,7 @@ export type { TargetAddressSpace } from './common/localNetwork';
 export { StreamClient } from './api/StreamClient';
 export type { StreamClientConfig, StreamEvent, StreamChatClient, StreamOutcome } from './api/StreamClient';
 export { GatewayStreamClient } from './api/GatewayStreamClient';
-export type { GatewayStreamClientConfig, EnablableTool, ChatAgent, HostContext, HostContextValue, HostContextProvider } from './api/GatewayStreamClient';
+export type { GatewayStreamClientConfig, ChatAgent, HostContext, HostContextValue, HostContextProvider } from './api/GatewayStreamClient';
 
 // The tool contract: what a host application declares per tool in the
 // provider's `tools` prop. One entry per tool; `run` handles a client-dispatched

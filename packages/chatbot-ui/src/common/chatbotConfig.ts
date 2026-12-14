@@ -301,7 +301,12 @@ export type ComposerDensity = 'auto' | 'comfortable' | 'compact';
 
 export interface ComposerConfig {
     attachments?: boolean;
-    /** `false` also skips fetching the user-enablable tools. */
+    /**
+     * @deprecated No effect since 4.6: the tools menu listed the platform's
+     * user-enabled tools through `GET /v1/user/tools/enablable`, which the
+     * platform removed on 2026-12-08, and went with it. Accepted so a host
+     * passing it still builds.
+     */
     tools?: boolean;
     /** Defaults to `'auto'`. */
     density?: ComposerDensity;
@@ -451,7 +456,7 @@ export interface ResolvedChatbotConfig {
     icons: ChatIcons;
     header: Required<Omit<HeaderConfig, 'brand' | 'actions' | 'views' | 'allowedViews'>>
         & Pick<HeaderConfig, 'brand' | 'actions' | 'views' | 'allowedViews'>;
-    composer: Required<Omit<ComposerConfig, 'onVoiceInput'>> & Pick<ComposerConfig, 'onVoiceInput'>;
+    composer: Required<Omit<ComposerConfig, 'onVoiceInput' | 'tools'>> & Pick<ComposerConfig, 'onVoiceInput'>;
     sidebar: Required<SidebarConfig>;
     greeting: GreetingConfig;
     suggestions: SuggestionItem[];
@@ -506,7 +511,6 @@ export const DEFAULT_CHATBOT_CONFIG: ResolvedChatbotConfig = {
     },
     composer: {
         attachments: true,
-        tools: true,
         density: 'auto',
         usage: true,
         usageDetails: true,
