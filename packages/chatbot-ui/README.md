@@ -2127,8 +2127,10 @@ before it, `yarn install` in the host fails to resolve the version.
 
 ## Migrating from 4.5 (4.6)
 
-**Not published yet** (2026-12-14): npm has 4.5.5, and `package.json` still says
-4.5.5; the release bumps it.
+**Not published yet** (2026-12-14): npm has 4.5.5, and `package.json` says
+4.6.0. Develop against it linked (see [Developing against a linked
+host](#developing-against-a-linked-host)); bump a host's dependency to `^4.6.0`
+only once it is published, or `yarn install` there fails to resolve it.
 
 **The composer's tools menu is gone** (2026-12-14). It listed the platform's
 user-enabled tools through `GET /v1/user/tools/enablable`, which the platform
