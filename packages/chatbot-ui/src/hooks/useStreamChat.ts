@@ -4,7 +4,7 @@ import { MessageProps, MessageStep, type LocalizedText } from '../components/Mes
 import { AttachedFile, ContextFigures, RunUsage, UsageFigures, UsagePayload } from '../api/types';
 import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
-import { isHostRequestSlug } from '../common/hostCatalogue';
+import { isLegacyHostRequest } from '../common/metaTools';
 import { settledToolStatus } from '../api/toolOutput';
 import { StepPath, appendStepAt, appendTextAt, patchStepAt } from './subAgentSteps';
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
@@ -593,13 +593,10 @@ export const useStreamChat = ({
             // ask_user_questions, whose form renders separately) stay 'running'
             // until the resume tool_result flips them to 'completed'.
             //
-            // A host request (the reserved ``__host_request`` slug) draws
-            // nothing: it is the platform asking this browser about its tools
-            // for a meta-tool whose row the ``tool_request`` above already drew
-            // — under the same step uuid, so a second row would also collide
-            // with it. A run's start-up fetch has no row at all. The client
-            // answers both by itself.
-            if (event.type === 'client_tool_call' && !isHostRequestSlug(event.data?.payload?.tool_slug)) {
+            // A host request from before ADR-024 (the reserved
+            // ``__host_request`` slug) draws nothing, as it never did: the
+            // platform sends none since, but a replay of an older turn may.
+            if (event.type === 'client_tool_call' && !isLegacyHostRequest(event.data?.payload?.tool_slug)) {
                 const { step_uuid, tool_slug, tool_name, tool_input } = event.data?.payload ?? {};
                 console.debug('[useStreamChat] client_tool_call', { step_uuid, tool_slug, tool_input, hasHandler: Boolean(tools?.[tool_slug ?? '']) });
                 if (step_uuid && tool_slug) {

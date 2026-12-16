@@ -73,13 +73,8 @@ const TEXT_ATTRIBUTES = new Set([
 const ALLOWED: ReadonlyArray<{ file: string; text: string | RegExp; why: string }> = [
     {
         file: 'api/GatewayStreamClient.ts',
-        text: /^'(The application's answer was too large|'\{…\}' failed in this application|No handler for '\{…\}' is registered|The application could not describe its tools)/,
-        why: "A client tool's or a host request's answer: the model reads it and words its own reply in the user's language.",
-    },
-    {
-        file: 'common/hostCatalogue.ts',
-        text: /^'(A "definitions" host request|A "skill" host request|Unknown host request op|A host request must be an object)/,
-        why: "The answer to a malformed host request: the platform's model reads it; nothing shows it.",
+        text: /^'('\{…\}' failed in this application|No handler for '\{…\}' is registered)/,
+        why: "A client tool's answer: the model reads it and words its own reply in the user's language.",
     },
     {
         file: 'api/StorageClient.ts',

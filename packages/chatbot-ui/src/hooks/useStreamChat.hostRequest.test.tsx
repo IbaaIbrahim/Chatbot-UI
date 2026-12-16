@@ -4,7 +4,7 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useStreamChat } from './useStreamChat';
-import { HOST_REQUEST_SLUG } from '../common/hostCatalogue';
+import { LEGACY_HOST_REQUEST_SLUG as HOST_REQUEST_SLUG } from '../common/metaTools';
 import type { StreamChatClient, StreamEvent } from '../api/StreamClient';
 import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 

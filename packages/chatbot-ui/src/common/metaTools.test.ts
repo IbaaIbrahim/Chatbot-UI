@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LABELS } from './labels';
-import { META_TOOL_SLUGS, describeMetaTool, isMetaTool } from './metaTools';
+import { LEGACY_HOST_REQUEST_SLUG, META_TOOL_SLUGS, describeMetaTool, isLegacyHostRequest, isMetaTool } from './metaTools';
 import { DEFAULT_TOOL_NAMES, resolveToolDisplayName } from './toolConfig';
 
 const describe_ = (
@@ -12,8 +12,8 @@ const describe_ = (
 ) => describeMetaTool(slug, status, args, result, DEFAULT_LABELS, toolName);
 
 describe('isMetaTool', () => {
-    it('recognises the four meta-tools', () => {
-        expect([...META_TOOL_SLUGS]).toEqual(['search_tools', 'load_tool', 'search_skills', 'load_skill']);
+    it('recognises the platform\'s two (ADR-024) and the four from before, for older transcripts', () => {
+        expect([...META_TOOL_SLUGS]).toEqual(['tool_search', 'load_skill', 'search_tools', 'load_tool', 'search_skills']);
         for (const slug of META_TOOL_SLUGS) expect(isMetaTool(slug)).toBe(true);
     });
 
@@ -27,6 +27,49 @@ describe('isMetaTool', () => {
         for (const slug of META_TOOL_SLUGS) expect(DEFAULT_TOOL_NAMES[slug]).toBeTruthy();
         // Kept so transcripts from before 4.0 still read well.
         expect(DEFAULT_TOOL_NAMES.switch_agent).toBe('Switch agent');
+    });
+});
+
+describe('describeMetaTool — tool_search (ADR-024)', () => {
+    const blocks = [
+        { type: 'tool_reference', tool_name: 'checklist_read' },
+        { type: 'tool_reference', tool_name: 'checklist_add_items' },
+        { type: 'text', text: 'Not in this run: x.' },
+    ];
+    const loadedRow = (names: string[]) => describe_('load_tool', 'completed', {}, { loaded: names });
+
+    it('running shows the query', () => {
+        expect(describe_('tool_search', 'running', { query: 'checklist' }, undefined))
+            .toEqual({ text: 'Searching tools…', detail: '“checklist”' });
+    });
+
+    it('done reads as the tools it found, which the model can call at once', () => {
+        expect(describe_('tool_search', 'completed', { query: 'checklist' }, JSON.stringify(blocks)))
+            .toEqual(loadedRow(['checklist_read', 'checklist_add_items']));
+        expect(describe_('tool_search', 'completed', { query: 'select:checklist_read' }, { content: blocks.slice(0, 1) }))
+            .toEqual(loadedRow(['checklist_read']));
+    });
+
+    it('names the tools through the given function', () => {
+        const row = describe_('tool_search', 'completed', { query: 'checklist' }, blocks, name => name.toUpperCase());
+        expect(row?.text).toContain('CHECKLIST_READ');
+    });
+
+    it('found nothing: the search, with its query', () => {
+        expect(describe_('tool_search', 'completed', { query: 'zzz' }, [{ type: 'text', text: 'No tool matched the search.' }]))
+            .toEqual({ text: 'Searched tools', detail: '“zzz”' });
+        expect(describe_('tool_search', 'completed', {}, undefined)).toEqual({ text: 'Searched tools' });
+    });
+
+    it('a failed search falls back to the generic row', () => {
+        expect(describe_('tool_search', 'failed', { query: 'x' }, undefined)).toBeNull();
+    });
+});
+
+describe('isLegacyHostRequest', () => {
+    it('recognises only the reserved slug of the host requests from before ADR-024', () => {
+        expect(isLegacyHostRequest(LEGACY_HOST_REQUEST_SLUG)).toBe(true);
+        for (const slug of ['tool_search', 'host_request', '', null, undefined]) expect(isLegacyHostRequest(slug)).toBe(false);
     });
 });
 
