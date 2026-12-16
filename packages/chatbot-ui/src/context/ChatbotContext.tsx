@@ -11,8 +11,8 @@ import {
     useConversations,
 } from '../hooks/useConversations';
 import { isClientTool } from '../common/toolConfig';
-import type { ClientSkillDefinition, ToolConfig } from '../common/toolConfig';
-import { isHostRequestSlug } from '../common/hostCatalogue';
+import type { ToolConfig } from '../common/toolConfig';
+import { isLegacyHostRequest } from '../common/metaTools';
 import type { AttachedFile, ConversationDetail, UserCredits } from '../api/types';
 import type { StandingContextService } from '../store/types';
 import { summarizeUsage } from '../common/usageSummary';
@@ -110,19 +110,13 @@ export interface ChatbotProviderProps {
     userName?: string;
     onEvent?: UseStreamChatOptions['onEvent'];
     allowLocalNetworkAccess?: boolean;
-    tools?: Record<string, ToolConfig>;
     /**
-     * This application's own skills ("client skills"): instructions the model
-     * loads with `load_skill` when a conversation needs them, together with
-     * every tool whose `definition.skills` names the slug. Never sent with a
-     * message — in central mode the platform asks the browser for them on
-     * demand (platform ADR-018, "Host catalogue and conversation-scoped
-     * loads"). See `ClientSkillDefinition`.
-     *
-     * Memoise it. Omit it to leave the client's skills as they are (set with
-     * `client.setSkills`); pass `[]` to clear them.
+     * This application's tools, by name: every one with a `definition` rides on
+     * each job as one of its `client_tools` (platform ADR-024 §7). Memoise it.
+     * Skills are no longer passed here: the platform keeps them, registered for
+     * the application or the user (ADR-024 §7), and every run sees them.
      */
-    skills?: ClientSkillDefinition[];
+    tools?: Record<string, ToolConfig>;
     /** Labels, icons, which controls exist and the welcome content. See `ChatbotConfig`. */
     config?: ChatbotConfig;
 
@@ -180,7 +174,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     onEvent,
     allowLocalNetworkAccess = false,
     tools,
-    skills,
     config,
     open: openProp,
     defaultOpen = true,
@@ -353,17 +346,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             (activeClient as GatewayStreamClient).setTools(registeredTools);
         }
     }, [activeClient, registeredTools]);
-
-    // Beside the tools and for the same reason: both are read when a host
-    // request arrives, and this effect is declared before the one that
-    // restores the tab's conversation — effects run in declaration order — so
-    // a request replayed by that restore is answered with the skills in place.
-    // Duck-typed like `setTools`: only the gateway client serves skills.
-    useEffect(() => {
-        if (skills !== undefined && activeClient && 'setSkills' in activeClient) {
-            (activeClient as GatewayStreamClient).setSkills(skills);
-        }
-    }, [activeClient, skills]);
 
     // The fence languages this page draws, sent with every job as
     // `block_languages` so the platform indexes the turn's blocks (the files
@@ -580,11 +562,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
 
     const answerPendingCall = useCallback(
         async (call: { jobUuid: string; stepUuid: string; toolSlug: string; toolInput: any }) => {
-            // A host request is never a pending *client* step (it rides on the
-            // meta-tool's harness step, or on none), so the transcript cannot
-            // offer one; and a reserved slug must never reach a host tool of
-            // the same name. The platform times an unanswered one out itself.
-            if (isHostRequestSlug(call.toolSlug)) return;
+            // A host request from before ADR-024 is history, never a call to
+            // answer, and its reserved slug must never reach a host tool.
+            if (isLegacyHostRequest(call.toolSlug)) return;
             const cfg = registeredTools[call.toolSlug];
             const run = cfg && isClientTool(cfg) ? cfg.run : null;
             if (!gateway?.submitClientToolResult || !run) {

@@ -179,9 +179,10 @@ export type { GatewayStreamClientConfig, ChatAgent, HostContext, HostContextValu
 // call, `preview` a server-dispatched tool's output.
 export { isClientTool, isServerTool, DEFAULT_TOOL_NAMES, TOOL_NAME_LABELS, formatToolSlug, resolveToolDisplayName } from './common/toolConfig';
 export type { ToolNameOptions } from './common/toolConfig';
-// The platform's four meta-tools — how a central-mode run finds and loads
-// tools and skills — and the compact text their steps render as.
-export { META_TOOL_SLUGS, isMetaTool, describeMetaTool } from './common/metaTools';
+// The platform's meta-tools — how a run finds deferred tools and loads skills
+// (ADR-024 §6), and the four from before it in older transcripts — and the
+// compact text their steps render as.
+export { META_TOOL_SLUGS, isMetaTool, describeMetaTool, LEGACY_HOST_REQUEST_SLUG, isLegacyHostRequest } from './common/metaTools';
 // The activity section: runs of thinking, tool calls and sub-agents drawn as one
 // collapsible row, with a live header and a finished count.
 export { groupActivity, summarizeActivity, describeLatestActivity, isActivityStep, isStepRunning } from './common/activity';
@@ -197,20 +198,7 @@ export type {
     ToolCallContext,
     ResultPreviewContext,
     ClientToolDefinition,
-    ClientSkillDefinition,
 } from './common/toolConfig';
-// The host catalogue: how a central-mode run searches and loads this
-// application's tools and skills through the browser. The client answers on
-// its own; these are for a host that draws its own transcript or builds its
-// own client.
-export { HOST_REQUEST_SLUG, isHostRequestSlug, answerHostRequest } from './common/hostCatalogue';
-export type {
-    ClientToolSpec,
-    HostCatalogueTool,
-    HostCatalogueSkill,
-    HostRequest,
-    HostRequestAnswer,
-} from './common/hostCatalogue';
 export { parseToolOutput, settledToolStatus } from './api/toolOutput';
 export { AuthClient } from './api/AuthClient';
 export type { TokenResponse, Session, PersonaQuestion, RegisterPayload, LoginPayload } from './api/AuthClient';

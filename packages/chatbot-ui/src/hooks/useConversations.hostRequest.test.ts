@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findPendingClientToolCalls, hasPendingClientToolCall, jobsToMessageProps } from './useConversations';
-import { HOST_REQUEST_SLUG } from '../common/hostCatalogue';
+import { LEGACY_HOST_REQUEST_SLUG as HOST_REQUEST_SLUG } from '../common/metaTools';
 import type { ConversationJob, ConversationStep } from '../api/types';
 
 /**

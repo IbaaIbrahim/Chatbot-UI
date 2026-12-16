@@ -18,7 +18,7 @@ import { describeApprovalRequest } from './useStreamChat';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { DEFAULT_LABELS, type ChatLabels } from '../common/labels';
 import { createChatFormat } from '../common/i18n';
-import { isHostRequestSlug } from '../common/hostCatalogue';
+import { isLegacyHostRequest } from '../common/metaTools';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
 
@@ -98,12 +98,9 @@ function mapSteps(steps: ConversationStep[], subAgentJobs: ConversationJob[] = [
                             : 'failed',
             });
         } else if (step.step_type === 'tool_call') {
-            // A host request is the platform asking this browser about its
-            // tools, not a tool call: live it draws no row (its meta-tool's
-            // ``tool_request`` does), so a reload must not draw one either.
-            // The platform records none as its own step today; this keeps a
-            // transcript honest if one ever is.
-            if (isHostRequestSlug(step.tool_slug)) continue;
+            // A host request from before ADR-024 was the platform asking this
+            // browser about its tools, not a tool call, and never drew a row.
+            if (isLegacyHostRequest(step.tool_slug)) continue;
             messageSteps.push({
                 id: step.uuid,
                 type: 'tool-call',
@@ -519,7 +516,7 @@ export function findPendingClientToolCalls(
                 step.step_type === 'tool_call'
                 && step.dispatch_mode === 'client'
                 && step.status === 'running'
-                && !isHostRequestSlug(step.tool_slug)
+                && !isLegacyHostRequest(step.tool_slug)
             ) {
                 found.push({
                     jobUuid: job.uuid,
