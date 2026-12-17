@@ -30,7 +30,26 @@ export type {
     ConversationSearch,
     FilesChangedPayload,
     StandingContextService,
+    SkillsAdapter,
+    SkillsStatus,
 } from './store/types';
+
+// --- Skills: the composer's `/` picker (5.1) --------------------------------
+export {
+    pickableSkills,
+    groupSkills,
+    filterSkills,
+    slashTokenAt,
+    typedSkill,
+    skillPrompt,
+    withoutSkillPrefix,
+    invokedSkillOf,
+} from './common/skills';
+export type { ChatSkill, SkillGroups, SlashToken } from './common/skills';
+export { SkillPicker } from './components/SkillPicker/SkillPicker';
+export type { SkillPickerProps, SkillPickerEntry } from './components/SkillPicker/SkillPicker';
+export { SkillChip } from './components/SkillPicker/SkillChip';
+export type { SkillChipProps } from './components/SkillPicker/SkillChip';
 
 // --- Configuration: words, icons, which controls exist, welcome content ----
 export * from './common/chatbotConfig';
@@ -228,6 +247,7 @@ export type {
     StandingEntryKind,
     StandingEntryDraft,
     StandingEntryChanges,
+    SendMessageOptions,
     CreditBlock,
     ConversationFile,
     ConversationFileSource,

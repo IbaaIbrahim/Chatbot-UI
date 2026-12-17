@@ -19,6 +19,7 @@ import { resolveToolDisplayName } from '../common/toolConfig';
 import { DEFAULT_LABELS, type ChatLabels } from '../common/labels';
 import { createChatFormat } from '../common/i18n';
 import { isLegacyHostRequest } from '../common/metaTools';
+import { invokedSkillOf } from '../common/skills';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
 
@@ -412,6 +413,7 @@ export function jobsToMessageProps(
                 content: job.user_prompt,
                 attachments,
                 jobUuid: job.uuid,
+                invokedSkill: invokedSkillOf(job),
             });
         }
 

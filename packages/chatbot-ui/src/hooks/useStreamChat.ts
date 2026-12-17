@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { StreamChatClient, StreamEvent } from '../api/StreamClient';
 import { MessageProps, MessageStep, type LocalizedText } from '../components/MessageBubble/MessageBubble';
-import { AttachedFile, ContextFigures, RunUsage, UsageFigures, UsagePayload } from '../api/types';
+import { AttachedFile, ContextFigures, RunUsage, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
 import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
@@ -206,7 +206,7 @@ export const useStreamChat = ({
     // verbatim. Not read from the transcript: a failed turn's user message is
     // still on screen, but recovering the exact attachments from rendered props
     // would be reconstructing what we already had.
-    const lastSentRef = React.useRef<{ text: string; files?: AttachedFile[] } | null>(null);
+    const lastSentRef = React.useRef<{ text: string; files?: AttachedFile[]; options?: SendMessageOptions } | null>(null);
     const assistantIdRef = React.useRef<string | null>(null);
     const currentUserMessageIdRef = React.useRef<string | null>(null);
     /**
@@ -913,7 +913,11 @@ export const useStreamChat = ({
         return { handleEvent, handleError };
     }, [onEvent, tools, setApprovalStatus, storageApiUrl, updateAssistantContent, currentLabels, currentLanguage]);
 
-    const sendMessage = React.useCallback(async (text: string, attachedFiles?: AttachedFile[]) => {
+    const sendMessage = React.useCallback(async (
+        text: string,
+        attachedFiles?: AttachedFile[],
+        options?: SendMessageOptions,
+    ) => {
         const hasText = Boolean(text && text.trim());
         const hasFiles = Boolean(attachedFiles && attachedFiles.length > 0);
         if (!client || (!hasText && !hasFiles) || isThinking) return;
@@ -934,14 +938,15 @@ export const useStreamChat = ({
             localUrl: f.localBlobUrl ?? undefined,
         }));
 
+        const invokedSkill = options?.invokedSkill?.trim() || null;
         setMessages(prev => [
             ...prev,
-            { id: userId, role: 'user', content: text, attachments },
+            { id: userId, role: 'user', content: text, attachments, invokedSkill },
             { id: assistantId, role: 'assistant', content: '', tools },
         ]);
         setIsThinking(true);
 
-        lastSentRef.current = { text, files: attachedFiles };
+        lastSentRef.current = { text, files: attachedFiles, options };
         const handlers = buildStreamHandlers(assistantId);
 
         try {
@@ -964,6 +969,7 @@ export const useStreamChat = ({
                 },
                 handlers.handleError,
                 fileIds,
+                invokedSkill ? { invokedSkill } : undefined,
             );
         } finally {
             // Say so, rather than letting the answer just stop. A cancelled turn
@@ -1141,7 +1147,7 @@ export const useStreamChat = ({
             if (cut.length && cut[cut.length - 1].role === 'user') cut.pop();
             return cut;
         });
-        await sendMessage(last.text, last.files);
+        await sendMessage(last.text, last.files, last.options);
     }, [sendMessage]);
 
     /**

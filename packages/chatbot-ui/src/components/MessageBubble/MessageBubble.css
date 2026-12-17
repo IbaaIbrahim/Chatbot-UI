@@ -313,6 +313,15 @@
     margin-bottom: 6px;
 }
 
+/* The skill a user's message was sent with (5.1), at the end like the
+ * message itself. */
+.cb-message-skill {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+    margin-bottom: 6px;
+}
+
 /* === Attachment Chip === */
 .cb-att-chip {
     display: flex;

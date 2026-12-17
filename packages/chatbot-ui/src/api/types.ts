@@ -107,6 +107,17 @@ export interface StandingEntry {
     editable: boolean;
 }
 
+/** How a message is sent (since 5.1). */
+export interface SendMessageOptions {
+    /**
+     * The skill the user chose for this message, by its `name`: sent as the
+     * job's `invoked_skill`, which the platform loads before the model's first
+     * step. The text should start with `/name` too (`skillPrompt`); the
+     * composer does both.
+     */
+    invokedSkill?: string | null;
+}
+
 /** A new entry of the user's own. */
 export interface StandingEntryDraft {
     kind: StandingEntryKind;

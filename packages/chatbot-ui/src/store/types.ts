@@ -5,6 +5,7 @@ import type {
     ConversationFile,
     ConversationSummary,
     SaveFileOptions,
+    SendMessageOptions,
     StandingEntry,
     StandingEntryChanges,
     StandingEntryDraft,
@@ -12,6 +13,7 @@ import type {
 } from '../api/types';
 import type { StorageClient } from '../api/StorageClient';
 import type { ChatbotConfig, ResolvedChatbotConfig } from '../common/chatbotConfig';
+import type { ChatSkill } from '../common/skills';
 import type { CreditAlert } from '../common/creditAlert';
 import type { ToolConfig } from '../common/toolConfig';
 import type { TurnUsageSummary } from '../common/usageSummary';
@@ -138,7 +140,42 @@ export interface ChatSnapshot {
     /** The tools the next jobs offer from their first step (`enabled_tool_ids`), as `setEnabledToolIds` set them. */
     enabledToolIds: string[];
     handledToolSlugs: string[];
+
+    // --- Skills (since 5.1) ---
+    /** The provider has a `skills` adapter, so the composer offers the `/` picker. */
+    canPickSkills: boolean;
+    /**
+     * The skills the user may choose, as the adapter last listed them: the
+     * user's own and the system's, without any the model alone may load or the
+     * user switched off. Empty before the first read.
+     */
+    skills: ChatSkill[];
+    /** Where the last read of the skills stands. */
+    skillsStatus: SkillsStatus;
+    /** The adapter has `onManage`, so the picker offers "Manage skills". */
+    canManageSkills: boolean;
 }
+
+/** `idle` before the first read; `failed` keeps the skills last read, if any. */
+export type SkillsStatus = 'idle' | 'loading' | 'ready' | 'failed';
+
+/**
+ * Lists the skills the composer's `/` picker offers (the provider's `skills`
+ * prop, since 5.1). The host reads them through its own backend: the library
+ * never asks the platform for them.
+ */
+export interface SkillsAdapter {
+    /**
+     * The skills the user's chat can reach. The platform's capabilities listing
+     * may be passed through unchanged; the library drops what may not be chosen.
+     * Read when the chat opens and each time the picker opens.
+     */
+    list: () => Promise<ChatSkill[]>;
+    /** Opens the host's own skills settings; the picker's "Manage skills" calls it. */
+    onManage?: () => void;
+}
+
+export type { SendMessageOptions };
 
 /**
  * Everything the chat can be asked to do, from anywhere under the provider.
@@ -213,7 +250,7 @@ export interface ChatActions {
     /** Removes one of the user's artifacts; rejects when the server refuses. */
     deleteArtifact: (attachmentUuid: string) => Promise<void>;
 
-    sendMessage: (text: string, attachedFiles?: AttachedFile[]) => Promise<void>;
+    sendMessage: (text: string, attachedFiles?: AttachedFile[], options?: SendMessageOptions) => Promise<void>;
     stopTurn: () => Promise<void>;
     retryTurn: () => Promise<void>;
     continueTurn: () => Promise<void>;
@@ -242,6 +279,11 @@ export interface ChatActions {
     focusComposer: () => void;
     /** Replace the composer's text, e.g. to prefill a prompt from a page button. */
     setComposerText: (text: string) => void;
+
+    /** Reads the skills again through the `skills` adapter; resolves once the read settled. Since 5.1. */
+    refreshSkills: () => Promise<void>;
+    /** Calls the `skills` adapter's `onManage`; nothing without one. Since 5.1. */
+    manageSkills: () => void;
 }
 
 type NoPayload = Record<string, never>;
@@ -252,7 +294,8 @@ export interface ChatEventMap {
     'chat.closed': NoPayload;
     'sidebar.opened': NoPayload;
     'sidebar.closed': NoPayload;
-    'message.sent': { text: string };
+    /** `invokedSkill`: the skill the user chose for it, or `null` (since 5.1). */
+    'message.sent': { text: string; invokedSkill?: string | null };
     'conversation.created': NoPayload;
     'conversation.selected': { conversationId: string };
     'conversation.starred': { conversationId: string; starred: boolean };

@@ -139,6 +139,28 @@ export interface ChatLabels extends DeprecatedLabels {
     stop: string;
     stopping: string;
     disclaimer: string;
+    /** The composer's `/` button, and the name of the skill picker it opens (since 5.1). */
+    skillPicker: string;
+    /** The picker's group of the user's own skills. */
+    mySkills: string;
+    /** The picker's group of every other skill: the application's, the organisation's, an MCP server's. */
+    systemSkills: string;
+    /** The picker's entry that opens the host's skills settings (`skills.onManage`). */
+    manageSkills: string;
+    /** The picker while it reads the skills for the first time. */
+    loadingSkills: string;
+    /** The picker when the skills could not be read and none were read before. */
+    skillsLoadFailed: string;
+    /** The picker's entry that reads the skills again after a failure. */
+    retrySkills: string;
+    /** The picker when the user has no skill at all. */
+    noSkills: string;
+    /** The picker when no skill matches what follows the `/`: `{query}`. */
+    noSkillsMatch: string;
+    /** A chosen skill's chip, in the composer and on the sent message, read aloud: `{name}`. */
+    chosenSkill: string;
+    /** The composer chip's button that takes the chosen skill off the message. */
+    removeSkill: string;
 
     // Messages
     /**
@@ -780,6 +802,17 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     stop: 'Stop generating',
     stopping: 'Stopping…',
     disclaimer: 'This is AI, and can make mistakes. Verify results.',
+    skillPicker: 'Skills',
+    mySkills: 'My skills',
+    systemSkills: 'System skills',
+    manageSkills: 'Manage skills',
+    loadingSkills: 'Loading skills…',
+    skillsLoadFailed: 'Skills could not be loaded.',
+    retrySkills: 'Try again',
+    noSkills: 'No skills yet.',
+    noSkillsMatch: 'No skill matches “{query}”.',
+    chosenSkill: 'Skill: {name}',
+    removeSkill: 'Remove skill',
 
     assistantName: 'Assistant',
     copy: 'Copy',

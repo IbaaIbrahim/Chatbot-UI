@@ -1,5 +1,6 @@
 import { netFetch } from '../common/localNetwork';
 import { labelledError } from '../common/i18n';
+import type { SendMessageOptions } from './types';
 
 export interface StreamEvent {
     type: string;
@@ -12,7 +13,9 @@ export interface StreamChatClient {
         onEvent: (event: StreamEvent) => void,
         onComplete: () => void,
         onError: (error: Error) => void,
-        fileIds?: string[]
+        fileIds?: string[],
+        /** Since 5.1: the skill the user chose (`invoked_skill`). A client that cannot send it ignores it. */
+        options?: SendMessageOptions
     ): Promise<void>;
     /** Called when the user starts a new conversation. */
     reset?(): void;

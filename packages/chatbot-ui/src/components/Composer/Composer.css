@@ -21,6 +21,13 @@
     gap: var(--cb-space-2);
 }
 
+/* The chosen skill's chip, above the text that is its arguments (5.1). */
+.cb-composer-skill {
+    display: flex;
+    min-width: 0;
+    padding-inline: 4px;
+}
+
 .cb-composer-textarea {
     background: transparent;
     border: none;
@@ -398,6 +405,7 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
         "notices notices notices"
+        "skill skill skill"
         "left text right";
     align-items: end;
     /* No row gap: the notices row is empty most of the time, and a gap above
@@ -409,6 +417,7 @@
 .cb-composer--compact.cb-composer--multiline .cb-composer-upper {
     grid-template-areas:
         "notices notices notices"
+        "skill skill skill"
         "text text text"
         "left . right";
 }
@@ -416,6 +425,12 @@
 .cb-composer--compact .cb-composer-notices {
     grid-area: notices;
     padding: 2px var(--cb-space-1) var(--cb-space-2);
+}
+
+/* Its own row, empty and taking no room without a chosen skill. */
+.cb-composer--compact .cb-composer-skill {
+    grid-area: skill;
+    padding: 2px var(--cb-space-1) var(--cb-space-1);
 }
 
 .cb-composer--compact .cb-composer-textarea {

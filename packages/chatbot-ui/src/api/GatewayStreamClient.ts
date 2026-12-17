@@ -5,6 +5,7 @@ import {
     ConversationListFilters,
     ConversationListResponse,
     ConversationSummary,
+    SendMessageOptions,
     StandingEntry,
     StandingEntryChanges,
     StandingEntryDraft,
@@ -906,7 +907,8 @@ export class GatewayStreamClient implements StreamChatClient {
         onEvent: (event: StreamEvent) => void,
         onComplete: () => void,
         onError: (error: Error) => void,
-        fileIds?: string[]
+        fileIds?: string[],
+        options?: SendMessageOptions
     ): Promise<void> {
         // Read once, up front, and use this local everywhere below.
         //
@@ -962,6 +964,16 @@ export class GatewayStreamClient implements StreamChatClient {
         // platform reads an empty list as none too, but the field is noise.
         if (this.blockLanguages.length > 0) {
             body.append('block_languages', JSON.stringify(this.blockLanguages));
+        }
+
+        // The skill the user chose in the composer (since 5.1): the platform
+        // loads it before the model's first step and refuses one the user
+        // cannot reach with 422 SKILL_NOT_AVAILABLE (ADR-024 §7, amendment of
+        // 2026-12-17). The prompt starts with its `/name` too, which the
+        // platform strips from the skill's arguments.
+        const invokedSkill = options?.invokedSkill?.trim();
+        if (invokedSkill) {
+            body.append('invoked_skill', invokedSkill);
         }
 
         let jobResponse: Response;

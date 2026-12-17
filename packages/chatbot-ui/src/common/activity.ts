@@ -193,7 +193,8 @@ export function summarizeActivity(
             continue;
         }
         const slug = slugOf(step);
-        if (slug === 'search_tools' || slug === 'search_skills') searches += 1;
+        // `tool_search` since ADR-024's phase 5 (2026-12-10); the other two before it.
+        if (slug === 'tool_search' || slug === 'search_tools' || slug === 'search_skills') searches += 1;
         else if (slug === 'load_skill') skillLoads += 1;
         else if (slug === 'load_tool') toolLoads += 1;
         else if (isMetaTool(slug)) continue;

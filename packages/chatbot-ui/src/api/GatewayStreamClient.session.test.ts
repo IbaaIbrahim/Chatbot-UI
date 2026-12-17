@@ -347,3 +347,28 @@ describe('GatewayStreamClient — the block languages on the job', () => {
         expect(form.has('direct_tool_slug')).toBe(false);
     });
 });
+
+describe('GatewayStreamClient — the skill the user chose (5.1)', () => {
+    async function postedWith(client: GatewayStreamClient, text: string, options?: { invokedSkill?: string | null }) {
+        await client.sendMessage(text, () => {}, () => {}, () => {}, undefined, options);
+        const jobPost = fetchMock.mock.calls.find(([input]) => String(input) === `${GATEWAY_URL}/v1/user/jobs`);
+        return jobPost![1]?.body as FormData;
+    }
+
+    it('sends it as invoked_skill, beside the prompt that starts with its /name', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+
+        const form = await postedWith(client, '/build-checklist make a forklift check', { invokedSkill: 'build-checklist' });
+
+        expect(form.get('invoked_skill')).toBe('build-checklist');
+        expect(form.get('prompt')).toBe('/build-checklist make a forklift check');
+    });
+
+    it('sends no field without one, or with an empty one', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        expect((await postedWith(client, 'hello')).has('invoked_skill')).toBe(false);
+
+        fetchMock.mockClear();
+        expect((await postedWith(client, 'hello', { invokedSkill: '  ' })).has('invoked_skill')).toBe(false);
+    });
+});
