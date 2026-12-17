@@ -131,7 +131,7 @@ describe('GatewayStreamClient — agent_id on the job', () => {
     });
 });
 
-describe('GatewayStreamClient — how the application\'s tools reach the platform', () => {
+describe('GatewayStreamClient — how the application\'s tools reach the platform (ADR-024 §7)', () => {
     const schema = { type: 'object', properties: {} };
 
     const hostTools = () => ({
@@ -145,149 +145,109 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
         },
     });
 
-    describe('central mode (no agent): the host catalogue', () => {
-        it('announces host_catalogue and sends no definition (platform ADR-018)', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
-            client.setTools(hostTools());
-            client.setSkills([{ slug: 'manage_assets', name: 'Manage assets', description: 'Assets', instructions: 'Do it.' }]);
+    const sentByDefault = [
+        { name: 'validate_checklist', description: 'Validate', input_schema: schema, requires_approval: false, share_with_sub_agents: true, defer_loading: false },
+        { name: 'show_step_output', description: 'Show', input_schema: schema, requires_approval: false, share_with_sub_agents: false, defer_loading: false },
+    ];
 
-            const form = await postedForm(client);
-
-            expect(form.get('host_catalogue')).toBe('true');
-            expect(form.has('client_tools')).toBe(false);
-            // Skills are never sent either: the platform asks for them.
-            expect([...form.keys()].some(key => key.includes('skill'))).toBe(false);
-            expect(form.has('agent_id')).toBe(false);
-        });
-
-        it('announces it with nothing registered: the browser still answers, with nothing', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
-
-            const form = await postedForm(client);
-
-            expect(form.getAll('host_catalogue')).toEqual(['true']);
-            expect(form.has('client_tools')).toBe(false);
-        });
-
-        it('switches to it once the agent is cleared', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL, agentId: 'agent-1' });
-            client.setTools(hostTools());
-            client.setAgentId(null);
-
-            const form = await postedForm(client);
-
-            expect(form.get('host_catalogue')).toBe('true');
-            expect(form.has('client_tools')).toBe(false);
-        });
-
-        it('keeps announcing it on the 429 retry, which reuses the form', async () => {
-            vi.useFakeTimers();
-            try {
-                let calls = 0;
-                const retryAfter = (status: number, header: string | null) => ({
-                    ok: false, status, headers: { get: () => header }, text: async () => '',
-                });
-                fetchMock = vi.fn(async () => {
-                    calls += 1;
-                    return calls === 1 ? retryAfter(429, '1') : retryAfter(500, null);
-                }) as unknown as typeof fetchMock;
-                vi.stubGlobal('fetch', fetchMock);
-                const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
-
-                const sending = client.sendMessage('hello', () => {}, () => {}, () => {});
-                await vi.advanceTimersByTimeAsync(1000);
-                await sending;
-
-                const bodies = fetchMock.mock.calls.map(([, init]) => init?.body as FormData);
-                expect(bodies).toHaveLength(2);
-                for (const body of bodies) {
-                    expect(body.get('host_catalogue')).toBe('true');
-                    expect(body.has('client_tools')).toBe(false);
-                }
-            } finally {
-                vi.useRealTimers();
-            }
-        });
-    });
-
-    describe('agent-bound: every definition on the job', () => {
-        it('states for every tool whether a sub-agent may call it, and sends no host_catalogue', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL, agentId: 'agent-1' });
-            client.setTools(hostTools());
-
-            const form = await postedForm(client);
-            const sent = JSON.parse(String(form.get('client_tools')));
-
-            expect(sent).toEqual([
-                { name: 'validate_checklist', description: 'Validate', input_schema: schema, requires_approval: false, share_with_sub_agents: true, defer_loading: false, skills: [] },
-                { name: 'show_step_output', description: 'Show', input_schema: schema, requires_approval: false, share_with_sub_agents: false, defer_loading: false, skills: [] },
-            ]);
-            expect(form.has('host_catalogue')).toBe(false);
-        });
-
-        it('still sends the deprecated defer_loading, and the skills, when set', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
-            client.setAgentId('agent-2');
-            client.setTools({
-                list_assets: {
-                    run: () => ({ rows: [] }),
-                    definition: { description: 'List assets', input_schema: schema, defer_loading: true, skills: ['manage_assets'] },
-                },
-            });
-
-            const form = await postedForm(client);
-            const [sent] = JSON.parse(String(form.get('client_tools')));
-
-            expect(sent).toEqual({
-                name: 'list_assets', description: 'List assets', input_schema: schema,
-                requires_approval: false, share_with_sub_agents: false, defer_loading: true, skills: ['manage_assets'],
-            });
-        });
-
-        it('never sends a tool registered under the reserved host-request slug, which the Gateway would refuse', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL, agentId: 'agent-1' });
-            client.setTools({
-                ...hostTools(),
-                __host_request: {
-                    run: () => ({}),
-                    definition: { description: 'Not a tool', input_schema: schema },
-                },
-            });
-
-            const form = await postedForm(client);
-            const sent = JSON.parse(String(form.get('client_tools')));
-
-            expect(sent.map((tool: { name: string }) => tool.name)).toEqual(['validate_checklist', 'show_step_output']);
-        });
-
-        it('sends neither field when no tool carries a definition', async () => {
-            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL, agentId: 'agent-1' });
-            client.setTools({
-                read_page_context: { run: () => ({}) },
-                generate_checklist: { preview: () => {} },
-            });
-
-            const form = await postedForm(client);
-
-            expect(form.has('client_tools')).toBe(false);
-            expect(form.has('host_catalogue')).toBe(false);
-        });
-    });
-});
-
-describe('GatewayStreamClient — client skills', () => {
-    it('setSkills replaces the list and keeps its own copy', () => {
+    it('sends every definition on the job without an agent, and no host_catalogue', async () => {
         const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
-        const skills = [{ slug: 'a', name: 'A', description: 'a', instructions: 'a' }];
+        client.setTools(hostTools());
 
-        client.setSkills(skills);
-        skills.push({ slug: 'b', name: 'B', description: 'b', instructions: 'b' });
+        const form = await postedForm(client);
 
-        expect(client.getSkills().map(skill => skill.slug)).toEqual(['a']);
-        client.setSkills([]);
-        expect(client.getSkills()).toEqual([]);
-        client.setSkills(undefined as any);
-        expect(client.getSkills()).toEqual([]);
+        expect(JSON.parse(String(form.get('client_tools')))).toEqual(sentByDefault);
+        expect(form.has('host_catalogue')).toBe(false);
+        expect(form.has('agent_id')).toBe(false);
+        // Skills are the platform's, registered there: never sent.
+        expect([...form.keys()].some(key => key.includes('skill'))).toBe(false);
+    });
+
+    it('sends them the same way to an agent', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL, agentId: 'agent-1' });
+        client.setTools(hostTools());
+
+        const form = await postedForm(client);
+
+        expect(form.get('agent_id')).toBe('agent-1');
+        expect(JSON.parse(String(form.get('client_tools')))).toEqual(sentByDefault);
+        expect(form.has('host_catalogue')).toBe(false);
+    });
+
+    it('sends defer_loading and the approval gate as each tool sets them, and neither skills nor loads_with', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        client.setTools({
+            list_assets: {
+                run: () => ({ rows: [] }),
+                // Fields a 4.x host may still set: dropped, as the platform drops them.
+                definition: { description: 'List assets', input_schema: schema, defer_loading: true, requires_approval: true, skills: ['manage-assets'], loads_with: ['x'] } as any,
+            },
+        });
+
+        const form = await postedForm(client);
+        const [sent] = JSON.parse(String(form.get('client_tools')));
+
+        expect(sent).toEqual({
+            name: 'list_assets', description: 'List assets', input_schema: schema,
+            requires_approval: true, share_with_sub_agents: false, defer_loading: true,
+        });
+    });
+
+    it('keeps sending them on the 429 retry, which reuses the form', async () => {
+        vi.useFakeTimers();
+        try {
+            let calls = 0;
+            const retryAfter = (status: number, header: string | null) => ({
+                ok: false, status, headers: { get: () => header }, text: async () => '',
+            });
+            fetchMock = vi.fn(async () => {
+                calls += 1;
+                return calls === 1 ? retryAfter(429, '1') : retryAfter(500, null);
+            }) as unknown as typeof fetchMock;
+            vi.stubGlobal('fetch', fetchMock);
+            const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+            client.setTools(hostTools());
+
+            const sending = client.sendMessage('hello', () => {}, () => {}, () => {});
+            await vi.advanceTimersByTimeAsync(1000);
+            await sending;
+
+            const bodies = fetchMock.mock.calls.map(([, init]) => init?.body as FormData);
+            expect(bodies).toHaveLength(2);
+            for (const body of bodies) {
+                expect(JSON.parse(String(body.get('client_tools')))).toEqual(sentByDefault);
+                expect(body.has('host_catalogue')).toBe(false);
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('leaves out a tool under a name the platform keeps for itself, which would fail every message', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        const reserved = { run: () => ({}), definition: { description: 'Not ours', input_schema: schema } };
+        client.setTools({ ...hostTools(), tool_search: reserved, load_skill: reserved, run_sub_agent: reserved });
+
+        const form = await postedForm(client);
+        const sent = JSON.parse(String(form.get('client_tools')));
+
+        expect(sent.map((tool: { name: string }) => tool.name)).toEqual(['validate_checklist', 'show_step_output']);
+        expect(warn).toHaveBeenCalledTimes(3);
+        warn.mockRestore();
+    });
+
+    it('sends no client_tools when no tool carries a definition', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        client.setTools({
+            read_page_context: { run: () => ({}) },
+            generate_structured_output: { preview: () => {} },
+        });
+
+        const form = await postedForm(client);
+
+        expect(form.has('client_tools')).toBe(false);
+        expect(form.has('host_catalogue')).toBe(false);
     });
 });
 
@@ -385,5 +345,30 @@ describe('GatewayStreamClient — the block languages on the job', () => {
         expect(form.get('agent_id')).toBe('agent-1');
         expect(form.get('block_languages')).toBe('["chart"]');
         expect(form.has('direct_tool_slug')).toBe(false);
+    });
+});
+
+describe('GatewayStreamClient — the skill the user chose (5.1)', () => {
+    async function postedWith(client: GatewayStreamClient, text: string, options?: { invokedSkill?: string | null }) {
+        await client.sendMessage(text, () => {}, () => {}, () => {}, undefined, options);
+        const jobPost = fetchMock.mock.calls.find(([input]) => String(input) === `${GATEWAY_URL}/v1/user/jobs`);
+        return jobPost![1]?.body as FormData;
+    }
+
+    it('sends it as invoked_skill, beside the prompt that starts with its /name', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+
+        const form = await postedWith(client, '/build-checklist make a forklift check', { invokedSkill: 'build-checklist' });
+
+        expect(form.get('invoked_skill')).toBe('build-checklist');
+        expect(form.get('prompt')).toBe('/build-checklist make a forklift check');
+    });
+
+    it('sends no field without one, or with an empty one', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        expect((await postedWith(client, 'hello')).has('invoked_skill')).toBe(false);
+
+        fetchMock.mockClear();
+        expect((await postedWith(client, 'hello', { invokedSkill: '  ' })).has('invoked_skill')).toBe(false);
     });
 });

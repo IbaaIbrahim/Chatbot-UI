@@ -54,6 +54,8 @@ export interface ChatIcons {
     mic: React.ReactNode;
     send: React.ReactNode;
     stop: React.ReactNode;
+    /** The composer's `/` button and a chosen skill's chip. Since 5.1. */
+    skills: React.ReactNode;
     scrollDown: React.ReactNode;
     /** The header's "Conversation files" button. */
     files: React.ReactNode;
@@ -309,6 +311,12 @@ export const DEFAULT_ICONS: ChatIcons = {
     stop: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden focusable={false}>
             <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+    ),
+    skills: (
+        <svg width="18" height="18" viewBox="0 0 24 24" {...stroke}>
+            <rect x="3" y="3" width="18" height="18" rx="4" />
+            <line x1="14.5" y1="7" x2="9.5" y2="17" />
         </svg>
     ),
     scrollDown: (

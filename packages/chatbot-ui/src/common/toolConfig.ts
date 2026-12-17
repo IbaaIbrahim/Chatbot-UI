@@ -54,16 +54,13 @@ export interface ClientToolConfig extends ToolPresentation {
      * it for tools already registered in the backend (``run`` still fires on
      * ``client_tool_call``).
      *
-     * How the platform learns it depends on the chat's mode:
-     *
-     *  - **Central mode** (no agent on the client): nothing is sent with the
-     *    message. The platform asks this browser for it when the model searches
-     *    for a tool or loads one (the host catalogue — platform ADR-018,
-     *    "Host catalogue and conversation-scoped loads"), and the client answers
-     *    from whatever is registered at that moment. A loaded tool stays loaded
-     *    for the conversation until it is compacted.
-     *  - **Agent-bound** (``agentId`` on the client): sent as a ``client_tools``
-     *    entry on each job, as before.
+     * It rides on every job as a ``client_tools`` entry, with or without an
+     * agent, as the Claude API takes tools (platform ADR-024 §7). With
+     * {@link ClientToolDefinition.defer_loading} the model finds it with the
+     * platform's ``tool_search`` when it needs it; without, it is offered from
+     * the run's first step. (Until 5.0 a central-mode chat sent none and the
+     * platform asked this browser for them, the host catalogue; ADR-024
+     * removed it.)
      */
     definition?: ClientToolDefinition;
     preview?: never;
@@ -214,10 +211,10 @@ export interface ResultPreviewContext extends ToolCallContext {
  * like any other tool; there is no backend registration. The registration key
  * (slug) becomes the tool ``name``.
  *
- * An agent-bound chat sends every definition with each job (``client_tools``).
- * A central-mode chat sends none: the platform reads them from this browser
- * when the model searches for or loads a tool (see
- * {@link ClientToolConfig.definition}).
+ * Every definition rides on each job as one of its ``client_tools``, with or
+ * without an agent (platform ADR-024 §7; see {@link ClientToolConfig.definition}).
+ * The platform refuses the job if one is malformed, if its description is over
+ * 8 192 characters, or if all of them together are over 100 000 bytes.
  */
 export interface ClientToolDefinition {
     /** Optional display name for the tool. */
@@ -259,79 +256,18 @@ export interface ClientToolDefinition {
      */
     share_with_sub_agents?: boolean;
     /**
-     * @deprecated Meaningless since the host catalogue (platform ADR-018,
-     * "Host catalogue and conversation-scoped loads"); drop it.
+     * Keep the tool out of the model's context until it needs it (platform
+     * ADR-024 §6), as the Claude API's ``defer_loading`` does: the model sees
+     * its name, finds it with the platform's ``tool_search`` (by its name,
+     * description and arguments, in any language), and can then call it. Use
+     * it for every tool a turn seldom needs, so a chat with many tools pays
+     * for their schemas only when one is used. Left out, the tool is offered
+     * from the run's first step.
      *
-     * It kept a tool out of the model's context in central mode until
-     * ``load_tool`` or ``load_skill`` brought it in, at a time when a
-     * central-mode chat sent every definition with each message and loaded the
-     * rest from the first step. A central-mode chat now sends none: every host
-     * tool is found with ``search_tools`` and loaded on demand, so every tool
-     * is "deferred". Still sent with an agent-bound chat's ``client_tools``
-     * when set, where the platform has always ignored it (an agent's run
-     * offers its whole tool set).
+     * (Deprecated in 4.x, when a central-mode chat sent no definitions; it
+     * means this again since 5.0.)
      */
     defer_loading?: boolean;
-    /**
-     * Slugs of the skills that bring this tool: ``load_skill`` of any of them
-     * loads it (ADR-018) — a platform skill, or one of this application's own
-     * {@link ClientSkillDefinition client skills}. A platform skill's own tool
-     * bindings can only name tools registered on the platform, so a host tool
-     * declares its skills from this side. Each must look like a skill slug
-     * (``^[a-z0-9][a-z0-9_-]{0,99}$``); at most 16.
-     *
-     * A tool that names no skill is still reachable: ``search_tools`` finds it
-     * by name and description, and ``load_tool`` loads it.
-     */
-    skills?: string[];
-    /**
-     * Names of the tools this one loads together with — the platform's or this
-     * application's (platform ADR-018, "Tools that load together"). In a
-     * central-mode chat, whenever one of them loads, by ``load_tool`` or with a
-     * skill, this tool loads too and is listed beside it, so the model can use
-     * it without a search and a load first: an image preview that loads with
-     * the platform's ``generate_image``, say, so the picture is shown the moment
-     * it is made. Only names, never a promise the other tool exists; a name no
-     * tool has never loads anything. Each must be a valid tool name
-     * (``^[a-zA-Z0-9_-]{1,64}$``); at most 16. An agent-bound chat offers every
-     * tool from the start, so it has no use for this and does not send it.
-     */
-    loads_with?: string[];
-}
-
-/**
- * A skill this application ships itself — a "client skill": instructions the
- * model loads with ``load_skill`` when a conversation needs them, plus every
- * host tool whose {@link ClientToolDefinition.skills} names this slug.
- *
- * Passed to the provider's ``skills`` prop (or `GatewayStreamClient.setSkills`)
- * and never sent with a message. In central mode the platform asks this
- * browser for them: ``search_skills`` ranks them beside the platform's skills
- * (name and description only), and ``load_skill`` fetches the instructions
- * and the member tools — so a skill that changes with a deploy of the host is
- * current on the next load, with no sync step. When a platform skill has the
- * same slug, a user's or tenant's own skill wins over this one, and this one
- * wins over the partner's and the platform's (ADR-018).
- *
- * The platform checks each answer before the model sees it, so an entry
- * outside these bounds is left out rather than failing the turn:
- *
- *  - ``slug``: ``^[a-z0-9][a-z0-9_-]{0,99}$``.
- *  - ``name``, ``description``: non-empty, at most 1000 characters each.
- *  - ``instructions``: 1 to 65 536 characters.
- *
- * Agent-bound chats never load skills (an agent's run offers its whole tool
- * set and has no meta-tools), so there these are simply unused.
- */
-export interface ClientSkillDefinition {
-    /** The key ``load_skill`` and {@link ClientToolDefinition.skills} name it by. */
-    slug: string;
-    /** What the model, and the "Loaded skill · …" row, call it. */
-    name: string;
-    /** When to load it — what ``search_skills`` ranks and shows the model. */
-    description: string;
-    /** What the model is told once the skill is loaded, as Markdown or plain text. */
-    instructions: string;
 }
 
 /**
@@ -397,9 +333,12 @@ export const TOOL_NAME_LABELS: Readonly<Record<string, LabelKey>> = Object.freez
     show_step_output: 'toolNameShowStepOutput',
     find_conversation_artifacts: 'toolNameFindConversationArtifacts',
     get_step_details: 'toolNameGetStepDetails',
-    // The platform's meta-tools (central mode). A step of one renders as what
-    // it did — "Loaded skill · …" — unless the host names the tool itself; see
+    // The platform's meta-tools. A step of one renders as what it did —
+    // "Loaded skill · …" — unless the host names the tool itself; see
     // common/metaTools.ts. These names are what the generic row falls back to.
+    // ``tool_search`` and ``load_skill`` are the platform's since ADR-024; the
+    // other three are kept for transcripts from before it.
+    tool_search: 'toolNameSearchTools',
     search_tools: 'toolNameSearchTools',
     load_tool: 'toolNameLoadTool',
     search_skills: 'toolNameSearchSkills',

@@ -24,9 +24,14 @@ changes — not on every streamed token.
 - [Your own layout](#your-own-layout)
 - [A fixed agent for one screen](#a-fixed-agent-for-one-screen)
 - [Meta-tool steps](#meta-tool-steps)
+- [The app's tools and skills](#the-apps-tools-and-skills)
+- [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.0 (5.1)](#migrating-from-50-51)
+- [Migrating from 4.6 (5.0)](#migrating-from-46-50)
+- [Migrating from 4.5 (4.6)](#migrating-from-45-46)
 - [Migrating from 4.1 (4.2)](#migrating-from-41-42)
 - [Migrating from 4.0 (4.1)](#migrating-from-40-41)
 - [Migrating from 3.x](#migrating-from-3x)
@@ -112,6 +117,7 @@ call re-renders on every change unless it is paired with an equality function;
 | `isLoadingConversations`, `isLoadingMore`, `hasMore` | The list's paging. |
 | `search` | `{ query, results, isSearching }` — the active search, if any. |
 | `registeredTools`, `enabledToolIds`, `handledToolSlugs` | Tools: the host's handlers, the tools the next jobs offer from their first step (`enabled_tool_ids`), and the slugs the host handles. *Until 4.6 also `enablableTools`, the tools menu's list.* |
+| `canPickSkills`, `skills`, `skillsStatus`, `canManageSkills` | The `/` picker (5.1): whether the provider has a `skills` adapter, the skills the user may choose as last listed (`ChatSkill[]`), where the last read stands (`'idle'`, `'loading'`, `'ready'` or `'failed'`), and whether the adapter has `onManage`. See [Choosing a skill](#choosing-a-skill-the--picker). |
 
 ## Acting: `useChatActions`
 
@@ -133,7 +139,7 @@ closure to capture: every call acts on the current state.
 | `saveArtifact(jobUuid, file, options?)` | `saveFile` with `isArtifact: true` — listed under "Artifacts". A block's Save passes its `blockKey` prop (`options.blockKey`), which marks that block "Saved". |
 | `saveGeneratedFile(attachmentUuid)` | Saves a file the application generated (an export) as an artifact: the storage API copies it. Resolves to the copy (the existing one when saved before); rejects with the server's reason (409 `NOT_GENERATED` for an upload or an artifact), or at once without a storage API. |
 | `deleteArtifact(attachmentUuid)` | Deletes one of the user's artifacts; rejects when the server refuses. |
-| `sendMessage(text, attachedFiles?)` | Sends a message in the active conversation (a new one when none is active). |
+| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; start `text` with its `/name` too (`skillPrompt(name, args)`). |
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
@@ -149,6 +155,7 @@ closure to capture: every call acts on the current state.
 | `setEnabledToolIds(ids)` | Names the tools the next jobs offer from their first step (`enabled_tool_ids`), the full list each time. *Until 4.6 the user's switches in the tools menu, saved in `localStorage` (`chatbot-ui:enabled-tools`); nothing is saved now.* |
 | `focusComposer()` | Focuses the composer, unless the user is already typing somewhere. |
 | `setComposerText(text)` | Replaces the composer's text and focuses it — to prefill a prompt from a page button. Leaves the Artifacts view, which stands where the composer is. |
+| `refreshSkills()`, `manageSkills()` | Reads the skills again through the `skills` adapter, resolving once the read settled — after the host's settings changed one, say — and calls the adapter's `onManage`. Since 5.1. |
 
 ## Reacting: `useChatEvent`
 
@@ -165,7 +172,7 @@ other handlers.
 | --- | --- | --- |
 | `chat.opened`, `chat.closed` | — | `isOpen` changes, whoever changed it (an action or a controlled prop). |
 | `sidebar.opened`, `sidebar.closed` | — | `isSidebarOpen` changes, the same way. |
-| `message.sent` | `{ text }` | `sendMessage` is called. |
+| `message.sent` | `{ text, invokedSkill }` | `sendMessage` is called. `invokedSkill` is the skill the user chose, or `null` (5.1). |
 | `conversation.created` | — | `newChat` is called. |
 | `conversation.selected` | `{ conversationId }` | A conversation was loaded. |
 | `conversation.starred` | `{ conversationId, starred }` | The server accepted a star or unstar. |
@@ -201,7 +208,8 @@ or `useChatEvent('sidebar.opened', …)`. To *replace* the default, control
 | `storageApiUrl`, `accessToken` | `''`, `null` | Attachments and authenticated images; with both, the conversation files button, the Artifacts entry and `saveFile` / `saveArtifact`. |
 | `userName` | `labels.defaultUserName` (`'User'`) | Fills `{name}` in the greeting. |
 | `tools` | — | See [The `tools` prop](#the-tools-prop). |
-| `skills` | — | This app's own skills, loaded on demand. See [Client skills and the host catalogue](#client-skills-and-the-host-catalogue). Memoise it; omit it to leave `client.setSkills` alone, `[]` clears. |
+| `skills` | — | `{ list, onManage? }`: the skills the composer's `/` picker offers, listed through the host's own backend. See [Choosing a skill](#choosing-a-skill-the--picker). Since 5.1. |
+| `standingContext` | — | `{ list, create, update, remove }`: "Memory & instructions" through the host's own backend instead of the Gateway. See [Memory & instructions](#memory--instructions). Since 5.1. |
 | `config` | — | See [Configuration](#configuration). Memoise it. |
 | `open`, `defaultOpen`, `onOpenChange` | uncontrolled, `true` | Presence. |
 | `sidebarOpen`, `defaultSidebarOpen`, `onSidebarOpenChange` | uncontrolled, `false` | The conversation sidebar. |
@@ -567,9 +575,33 @@ it opens:
   names use the text without its markers (`entryPlainText`). An end date is
   the last day, inclusive, in UTC; one before today is refused.
 
-Shown when `header.standingContext` is on (the default) and the client can
-reach it (`canManageStandingContext`: `GatewayStreamClient`'s
-`listStandingContext()`). Since 4.5 `header.standingContext` also takes
+**Through the host's own backend** (since 5.1). Give the provider a
+`standingContext` adapter — `{ list, create, update, remove }`, the shape of
+`StandingContextService` — and the dialog reads and writes through it instead
+of the Gateway: for a host that keeps every administrative call on its own
+backend and leaves the browser only the job's own traffic. Each call rejects
+with the refusal's `status` and `reason`, as the Gateway gives them, so the
+dialog says the same words. An entry may leave out `editable`: the user's own
+(`scope: 'user'`) are then theirs to change, the organisation's not. `list`
+returns the user's own and, where the dialog shows them, the organisation's.
+
+```tsx
+<ChatbotProvider
+  client={client}
+  standingContext={{
+    // Your backend's own routes, which call the platform's partner API.
+    list: () => backend.listMyEntries(),
+    create: draft => backend.createMyEntry(draft),
+    update: (uuid, changes) => backend.updateMyEntry(uuid, changes),
+    remove: uuid => backend.deleteMyEntry(uuid),
+  }}
+>
+```
+
+Shown when `header.standingContext` is on (the default) and the provider has
+a `standingContext` adapter or the client can reach it
+(`canManageStandingContext`: `GatewayStreamClient`'s `listStandingContext()`).
+Since 4.5 `header.standingContext` also takes
 `{ personal, workspace }` (`StandingContextOptions`): which parts the dialog
 shows, a part left out staying on — `{ workspace: false }` for a host that
 shows the organisation's on its own screens, `{ personal: false }` for one that
@@ -624,8 +656,9 @@ steps only — meta-tool calls, refusals and the sub-agent hand-off are free and
 counted.
 
 **Density.** `'comfortable'` is the roomy box: the text above a row of buttons.
-`'compact'` is a single 48px row — attach and tools on the left, mic and send on
-the right, the text between them — with the disclaimer and the usage ring on the
+`'compact'` is a single 48px row — attach and, with a `skills` adapter, the `/`
+button on the left (the tools button until 4.6), mic and send on the right, the
+text between them — with the disclaimer and the usage ring on the
 footer line beneath. `'auto'`, the default, is comfortable while the
 conversation is empty, where the composer is the page, and compact once it has
 messages, where the height belongs to the transcript. On that footer line the
@@ -743,7 +776,10 @@ The keys, by area: header (`brandTitle`, `openSidebar`, `closeSidebar`, `newChat
 `dropFiles`, `addAttachment`, `attachmentsUnavailable`, `removeAttachment`,
 `uploadingFiles`¹, `unsupportedFileType`, `fileTooLarge`, `uploadNeedsStorageUrl`,
 `uploadNeedsToken`, `uploadFailed`, `tools`, `voiceInput`, `send`,
-`waitingForUploads`, `stop`, `stopping`, `disclaimer`); messages
+`waitingForUploads`, `stop`, `stopping`, `disclaimer`); the skill picker (5.1:
+`skillPicker`, `mySkills`, `systemSkills`, `manageSkills`, `loadingSkills`,
+`skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`, `chosenSkill`,
+`removeSkill`); messages
 (`assistantName`, `copy`, `copied`, `reply`, `edit`, `retry`, `continue`,
 `thinking`, `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
 `toolRunning`, `toolFailed`, `toolRan`, `openResult`, `openPreview`,
@@ -838,7 +874,7 @@ theme.
 `star`, `starFilled`, `sectionCollapsed`, `sectionExpanded`, `promptRow`, `delete`,
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
-`scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
+`skills` (the composer's `/` button and a chosen skill's chip, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1471,7 +1507,7 @@ token:
 
 | Call | Used for |
 | --- | --- |
-| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. A job without `agent_id` carries `host_catalogue=true` (and no `client_tools`); one with an agent carries `client_tools`. Every job carries `block_languages` (a JSON array) when the page draws rich blocks. |
+| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
@@ -1479,7 +1515,7 @@ token:
 | `GET conversations/{id}` | Opening a conversation. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
-| `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. |
+| `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
 | `DELETE conversations/{id}` | Deleting (204). |
 
 ## Your own layout
@@ -1557,10 +1593,10 @@ and `setComposerText(text)`.
 ## A fixed agent for one screen
 
 The chat offers no agent picker. A message sent without an agent runs the
-platform's **central mode**: the application's central agent starts with four
-meta-tools and loads the tools and skills the turn needs as it goes (see
-[Meta-tool steps](#meta-tool-steps)). A thread already bound to an agent on the
-server — started with one, or handed to one — keeps it either way.
+platform's **central mode**: the application's central agent, which finds the
+deferred tools the turn needs with `tool_search` and loads skills with
+`load_skill` (see [Meta-tool steps](#meta-tool-steps)). A thread already bound to
+an agent on the server — started with one, or handed to one — keeps it either way.
 
 A screen built around one specialist — Flowdit's "create a template with AI",
 say — binds that agent on its own client:
@@ -1573,21 +1609,17 @@ client.setAgentId(CHECKLIST_AGENT_ID);
 ```
 
 - **Bind it before the provider first sees the client.** Every job then carries
-  `agent_id` and runs exactly that agent, as before 4.0, with every `tools` entry
-  that has a `definition` sent along as `client_tools` (an agent's run offers its
-  whole tool set, so it needs them up front). A later `setAgentId` changes what
-  the next job sends.
+  `agent_id` and runs exactly that agent, as before 4.0. A later `setAgentId`
+  changes what the next job sends. The app's tools go with every job either way
+  (see [The app's tools and skills](#the-apps-tools-and-skills)).
 - **Not persisted.** The client parks its conversation in `sessionStorage`
   (`chatbot-ui.active-session`) so a remount continues the thread, but not the
   agent. That key is per tab, shared by every client in it, and a restored agent
   outlived the screen that chose it: the next screen's client picked it up and
   silently bypassed central mode. Pass the agent each time the screen builds its
   client. A value 3.x stored is ignored, and the next write removes it.
-- **Without one** no `agent_id` is sent and no definition either: the job carries
-  `host_catalogue=true` and the platform reads the app's tools and skills from the
-  browser when it needs them (see [Client skills and the host
-  catalogue](#client-skills-and-the-host-catalogue)). `setAgentId(null)` returns a
-  client to central mode.
+- **Without one** no `agent_id` is sent. `setAgentId(null)` returns a client to
+  central mode.
 - `getAgentId()` reads the binding, and `listAgents()` (`GET /v1/user/agents`)
   remains for a host that shows agents itself.
 
@@ -1681,30 +1713,27 @@ tool, think — becomes a section, closed by default:
 
 ## Meta-tool steps
 
-A central-mode run finds and loads what it needs with four tools —
-`search_tools`, `load_tool`, `search_skills`, `load_skill` — and their steps
-render as one line saying what happened, not "Ran Load tools":
+A run finds the deferred tools it needs with `tool_search` and loads skills with
+`load_skill` (platform ADR-024 §6), and their steps render as one line saying what
+happened, not "Ran Search tools":
 
 | Step | While it runs | Once done |
 | --- | --- | --- |
-| `search_tools` | Searching tools… “query” | Searched tools “query” |
-| `load_tool` | Loading tools… a, b | Loaded tools · Web search, Generate image (1 refused) |
-| `search_skills` | Searching skills… “query” | Searched skills “query” |
-| `load_skill` | Loading skill… audit-planning | Loaded skill · Audit planning |
+| `tool_search` | Searching tools… “query” | Loaded tools · Read checklist, Add to checklist — or, when it found none, Searched tools “query” |
+| `load_skill` | Loading skill… audit-planning | Loaded skill · audit-planning |
 
-- They cover this app's own tools and skills as well as the platform's (see
-  [Client skills and the host catalogue](#client-skills-and-the-host-catalogue)).
-  When one has to ask the browser, the question rides on the meta-tool's own step,
-  so it adds no row.
-- "Loaded tools" lists what the platform loaded (`{ loaded, refused }`), named the
-  way every tool row is: the host's `tools[slug].name`, then the platform tool's
-  label (`TOOL_NAME_LABELS`, in the chat's language), then the slug title-cased
-  (see [Internationalisation](#internationalisation)). "Loaded skill" shows the
-  skill's name, else its slug, else the slug the model asked for
-  (`{ skill: { slug, name, source, uuid? }, tools_loaded, tools_unavailable }`;
-  `source` is `platform` or `host`, and an app's skill has no `uuid`). What a load
-  unloaded past the caps (`evicted`, `evicted_skills`) and a `note` that the app
-  did not answer are in the details, not the row.
+- "Loaded tools" lists the tools the search found (its `tool_reference` blocks),
+  which the model can call at once, named the way every tool row is: the host's
+  `tools[slug].name`, then the platform tool's label (`TOOL_NAME_LABELS`, in the
+  chat's language), then the slug title-cased (see
+  [Internationalisation](#internationalisation)). A `select:a,b` query reads the
+  same way. "Loaded skill" names the skill the model asked for.
+- **Transcripts from before ADR-024** hold the four meta-tools the platform had
+  then, which still render as they did: `search_tools` and `search_skills`
+  ("Searched tools “query”"), `load_tool` ("Loaded tools · Web search (1
+  refused)") and the old `load_skill` result. Their host requests
+  (`__host_request`, `LEGACY_HOST_REQUEST_SLUG`) still draw no row, and are never
+  answered.
 - **The generic row stays** for a failed call, for a load that loaded nothing,
   and for a meta-tool whose `tools` entry carries its own `name`. The details —
   arguments and result — expand on every row, meta or not.
@@ -1714,148 +1743,131 @@ render as one line saying what happened, not "Ran Load tools":
   `.cb-modern-tool-meta-detail`), or `.cb-tool-invocation--meta` on the legacy
   `ToolInvocation`. The words are the `meta*` labels:
   `metaLoadedTools: 'Loaded tools · {names}'` (the names joined as the
-  language joins a list), `metaLoadedSkill: 'Loaded skill · {name}'`,
-  `metaRefused: { other: '{count} refused' }` (a plural label, put in brackets by
-  `parenthetical`), a query in `quotedText`, and the running/searched pairs.
+  language joins a list), `metaLoadedSkill: 'Loaded skill · {name}'`, a query in
+  `quotedText`, and the running/searched pairs. The skill and refusal labels stay
+  for the older transcripts.
 - For a renderer of your own, `describeMetaTool(slug, status, args, result,
   labels, toolName?, language?)` returns `{ text, detail? }`, or `null` where the generic
   row belongs; `isMetaTool(slug)` and `META_TOOL_SLUGS` say which steps qualify.
 
-## Client skills and the host catalogue
+## The app's tools and skills
 
-A chat with no agent (central mode) sends none of this app's tool definitions with
-a message. It sends `host_catalogue=true` instead, which tells the platform that
-the browser answers questions about the app's tools and skills on the
-conversation's stream. The model then finds and loads them with the same four
-meta-tools it uses for the platform's own (platform ADR-018, "Host catalogue and
-conversation-scoped loads"):
+Since 5.0 the app's tools reach the platform as the Claude API takes them (platform
+ADR-024 §7), and its skills live on the platform.
 
-- `search_tools` and `search_skills` rank the platform's entries and the app's in
-  one list — the app's by name and description only.
-- `load_tool` loads an app tool by name. `load_skill` loads an app skill (its
-  instructions) or a platform skill, and with either, every app tool whose
-  `definition.skills` names that slug.
-- **Tools can load together.** An app tool whose `definition.loads_with` names
-  another tool — the platform's or the app's — loads whenever that one does, by
-  `load_tool` or with a skill, and is listed beside it in the load's result. An
-  image preview that names `generate_image` is there the moment the model has an
-  image to show, without a search and a load first.
-- **Loads belong to the conversation.** A later turn starts with what earlier
-  turns loaded, until the conversation is compacted. At most a few tools and
-  skills are loaded at once (platform configuration: `MAX_LOADED_TOOLS`,
-  `MAX_LOADED_SKILLS`); past a cap the least recently used is unloaded — the load's
-  result names it under `evicted` — and has to be loaded again to be used.
+**Tools ride on every job.** Each `tools` entry with a `definition` is sent as one
+of the job's `client_tools` — the full definition, with or without an agent — and
+the browser runs the call when the model makes it:
 
-A turn pays only for what it loads, so an app can offer many tools without every
-message carrying all of them.
+- **`defer_loading: true`** keeps a tool out of the model's context until it needs
+  it: the model sees its name, finds it with the platform's `tool_search` (by its
+  name, description and arguments, in any language) and can then call it. Use it
+  for every tool a turn seldom needs, so a chat with many tools pays for their
+  schemas only when one is used. A tool without it is offered from the run's first
+  step.
+- **`requires_approval: true`** holds each call for the user's approval in the
+  chat; `run` never sees a refused one. `share_with_sub_agents: true` lets a
+  delegated sub-agent call it too.
+- **The platform's limits**, which refuse the whole job: a description of at most
+  8 192 characters, all the definitions together at most 100 000 bytes, and at
+  most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
+  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`) is
+  left out, with a warning, rather than failing every message.
+- **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
+  the client no longer sends them.
+
+**Skills live on the platform.** An app never sends a skill's text. It registers
+its skills there, for its partner, one of its applications or a user, in the Agent
+Skills format (a `SKILL.md` with a `name` of lowercase letters, digits and hyphens
+and a `description` of at most 1 024 characters, plus its files), and every run
+those scopes reach lists them; the model loads one with `load_skill`, or the user
+chooses one in the composer (since 5.1, see [Choosing a skill](#choosing-a-skill-the--picker)).
+A skill brings no tools: the ones it needs are the app's, found by `tool_search`.
+5.0's removal of the `skills` prop, `setSkills` and `ClientSkillDefinition` stands
+(see [Migrating from 4.6](#migrating-from-46-50)): 5.1's `skills` prop lists
+skills for the picker, it sends none.
+
+**A tool that is no longer there.** The page that registered a tool may change
+while a turn runs. A `client_tool_call` for a slug with no `run` here is answered
+`{ error: "No handler for '<slug>' is registered in this application right now." }`,
+so the model can say so — not, as before 4.0, a `{ status: 'previewed' }` success
+for a call that never ran.
+
+## Choosing a skill: the `/` picker
+
+Since 5.1. The user picks a skill for their message, and the platform loads it
+before the model's first step (its ADR-024 §7, amendment of 2026-12-17), as
+Claude Code runs a `/name` skill itself: the model starts with the skill in
+front of it rather than deciding whether to load it.
+
+**The host lists the skills.** Pass the provider a `skills` adapter:
 
 ```tsx
-import type { ClientSkillDefinition } from 'iocloud-chatbot-library';
-
-const SKILLS: ClientSkillDefinition[] = [{
-  slug: 'manage_assets',
-  name: 'Manage assets',
-  description: 'Create, edit and retire the assets of a site. Load before changing one.',
-  instructions: '# Managing assets\n1. List the site\'s assets first…',
-}];
-
 <ChatbotProvider
   client={client}
-  skills={SKILLS}                        // memoise it, like `tools`
-  tools={{
-    list_assets: {
-      run: ({ site }) => api.listAssets(site),
-      definition: {
-        description: 'List the assets of a site.',
-        input_schema: { type: 'object', properties: { site: { type: 'string' } } },
-        skills: ['manage_assets'],       // load_skill('manage_assets') loads it too
-      },
-    },
-    preview_image: {
-      run: ({ step_uuid }) => ({ previewed: true, step_uuid }),
-      definition: {
-        description: 'Show an image the model made to the user.',
-        input_schema: { type: 'object', properties: { step_uuid: { type: 'string' } } },
-        loads_with: ['generate_image'],  // loading generate_image loads it too
-      },
-    },
+  skills={{
+    // Through your backend, which reads the platform's partner API
+    // (`GET …/tenants/{tenant}/users/{user}/capabilities`): its `skills` as they come.
+    list: () => backend.myCapabilities().then(capabilities => capabilities.skills),
+    onManage: () => navigate('/settings/ai#skills'),
   }}
 >
 ```
 
-**A skill** (`ClientSkillDefinition`) is `slug` (`^[a-z0-9][a-z0-9_-]{0,99}$`),
-`name` and `description` (non-empty, at most 1000 characters each) and
-`instructions` (1 to 65 536 characters). The platform checks every answer and
-leaves out an entry outside these bounds rather than failing the turn. It ships
-with the app — a deploy changes it, with no sync step. When a platform skill has
-the same slug, a user's or tenant's own skill wins over the app's, and the app's
-wins over the partner's and the platform's. A tool's `definition.skills` may name
-a platform skill as well as one of these. Its `definition.loads_with` (at most 16
-tool names, `^[a-zA-Z0-9_-]{1,64}$`) points one way: the tool comes with the ones
-it names, never the reverse, and a name no tool has brings nothing. `client.setSkills(list)` and
-`getSkills()` do the same without the prop.
+`list` resolves to `ChatSkill`s — the platform's capabilities listing passes
+through unchanged: `name` (as typed after `/`: `build-checklist`, or
+`<server>:<skill>` for an MCP server's), `description`, `source` (`'mine'` for
+the user's own, anything else is the system's), and `user_invocable` and
+`enabled`. The library drops a skill whose `user_invocable` is `false` (its
+`SKILL.md` keeps it for the model) or whose `enabled` is `false` (the user
+switched it off), and a second of one name. It is read when the chat opens and
+each time the picker opens, one read at a time; `refreshSkills()` reads it again
+on demand. The library never lists skills from the platform itself: a host whose
+rule is that administration goes through its own backend keeps it that way. The
+adapter may be written inline: it is keyed on whether there is one, not on its
+identity.
 
-**How the browser answers.** A request is a `client_tool_call` under the reserved
-slug `__host_request` (`HOST_REQUEST_SLUG`), answered through the same
-`tool-results` POST as any client tool, with one of four operations as its input:
+**The picker.** With an adapter the composer has a `/` button
+(`labels.skillPicker`, `icons.skills`), and a `/` typed as the message's first
+character opens the picker too — the button only puts the `/` there. It lists
+**My skills** (`labels.mySkills`) and **System skills** (`labels.systemSkills`),
+filtered by what follows the `/`: a name that starts with it first, then one
+that holds it, then a description that does (a server's skill is found by its
+own name as well). The arrows move, Enter or Tab chooses, Escape closes it until
+the text after the `/` changes, and leaving the box closes it. Focus stays in the
+text box, which names the list and its active row (`aria-controls`,
+`aria-activedescendant`, `aria-autocomplete="list"`), so a screen reader follows
+the rows while the user types. Under the list come **Try again**
+(`labels.retrySkills`) after a failed read, and **Manage skills**
+(`labels.manageSkills`) when the adapter has `onManage`; Enter on a query that
+matches no skill sends the message, unless the user moved to one of those. The
+picker sits above the composer at its start, or, in a chat 520px wide or less
+(a container query on the composer's box), as a sheet across the whole box with
+rows tall enough for a finger.
 
-| `tool_input` | Asked for | Answer |
-| --- | --- | --- |
-| `{ op: 'catalogue' }` | a turn's first search | `{ tools: [{ name, description, skills, loads_with, requires_approval }], skills: [{ slug, name, description }] }` |
-| `{ op: 'definitions', names }` | `load_tool` — the names asked for, and the app tools the catalogue says load with them | `{ tools: [spec…], missing: [name…] }` |
-| `{ op: 'skill', slug }` | `load_skill` | `{ skill: { slug, name, description, instructions } \| null, tools: [spec…] }` — `null` for a platform skill, whose app tools still come back |
-| `{ op: 'all_definitions', shared_only }` | a run that offers its whole tool set — a thread an agent already owns, a sub-agent — once, at its start | `{ tools: [spec…] }`; `shared_only` keeps the `share_with_sub_agents` ones |
+**The chip.** A chosen skill is a chip above the text (`SkillChip`, its remove
+button `labels.removeSkill`; Backspace at the very start removes it too), and
+what was typed after the `/` token stays as the skill's arguments. A chip with
+no text is a message on its own.
 
-A spec is an agent-bound job's `client_tools` entry without `defer_loading` and
-with `loads_with`, which only a central-mode run reads:
-`{ name, description, input_schema, requires_approval, share_with_sub_agents, skills, loads_with }`.
+**What is sent.** `/name`, then the arguments, as the message's text
+(`skillPrompt(name, args)`), and the name as the job's `invoked_skill`. The
+platform strips the `/name` from the arguments; where `invoked_skill` is not
+read, the text still invokes the skill. A typed `/name …` that names one of the
+user's skills is sent the same way without being picked; one that names none is
+sent as typed. Send one yourself with
+`useChatActions().sendMessage(skillPrompt(name, args), files, { invokedSkill: name })`.
+The Gateway refuses a skill the user cannot reach with `422 SKILL_NOT_AVAILABLE`,
+and the turn shows the refusal as any other.
 
-- **The client answers by itself.** There is nothing to wire. `answerHostRequest(input,
-  tools, skills)` is exported for a host that builds its own client.
-- **From what is registered now.** Each answer reads the `tools` and `skills` held
-  when the request arrives, so tools a page registers come and go with the page.
-- **It never runs a tool**, only describes them.
-- **It cannot be shadowed.** The reserved slug is checked before the `tools` map is
-  read, and the platform refuses it as a client tool's name (as it does the
-  meta-tools' names and `run_sub_agent`).
-- **No row**, live or after a reload: the meta-tool's own row shows the work. The
-  raw frame still reaches `onEvent`.
-- **When it cannot answer**, it posts `{ error }` instead: for an unknown operation,
-  a malformed input, or an answer over the Gateway's 2 MB tool-result cap. The size
-  is measured before sending, because the Gateway refuses a body that large
-  without reading it, and the browser may see only a reset connection. The
-  platform then goes on at once with its own half and tells the model the app did
-  not answer. No answer within the platform's timeout (`HOST_REQUEST_TIMEOUT_S`,
-  15 s by default) has the same effect. After a catalogue request goes
-  unanswered, that job does not ask for the catalogue again.
-- **While the user is in another conversation.** Switching away, or starting a new
-  chat, stops showing a turn but does not stop the run, which may still search and
-  load. A turn sent with `host_catalogue` keeps a *parked reader* on a connection
-  of its own, which answers that turn's host requests and nothing else. It adds no
-  row, opens no preview and runs no client tool. Those wait until the user comes
-  back and the turn is replayed, as before. At most three parked readers are kept;
-  when a fourth starts, the longest-parked one stops. A parked reader also stops at
-  the turn's end, or once its stream token is 30 minutes old. A turn left running
-  in another conversation when the page reloads gets no answers until that
-  conversation is opened again.
-- **On a replayed read** (after a reload, or on coming back to a conversation), a
-  request is held for a second in case its answer is further down the replay.
-  - A meta-tool's request is dropped when the meta-tool's result turns up.
-  - A run's start-up fetch (`all_definitions`) has no result frame, so after a
-    reload it is answered again. The Gateway refuses the duplicate with a harmless
-    `409`.
-  - A held client tool call waits for the whole replay to go quiet; a host request
-    does not. Other jobs streaming in the same turn could put that quiet off past
-    the platform's timeout.
+**In the transcript.** The message shows the chip and its text without the
+`/name`, live and when the conversation is opened again: the platform's load of a
+chosen skill comes before the turn's first model step, and `invokedSkillOf(job)`
+reads it back from the history (a load after a model step is the model's own
+choice). The turn's activity then starts with "Loaded skill · name".
 
-  Another device has nothing to answer: the platform times the request out.
-
-**A tool that is no longer there.** A tool loaded in an earlier turn stays loaded,
-but the page that registered it may be gone when the model calls it. A
-`client_tool_call` for a slug with no `run` here is answered
-`{ error: "No handler for '<slug>' is registered in this application right now." }`,
-so the model can say so — not, as before, a `{ status: 'previewed' }` success for a
-call that never ran.
+Without a `skills` adapter there is no button and no picker, and a typed
+`/name` is sent as text, which the platform also reads.
 
 ## The `tools` prop
 
@@ -1874,8 +1886,8 @@ presents an action.
     },
 
     // server-dispatched (kafka/inline) — handed the worker's parsed tool_output
-    generate_checklist: {
-      preview: (checklist) => openChecklist(checklist),
+    generate_structured_output: {
+      preview: (output) => openResult(output),
       autoRun: false,                  // don't open it mid-turn
       placement: 'turn-end',           // offer the control once the turn is done
       render: ({ onAction, payload }) => (
@@ -1883,14 +1895,15 @@ presents an action.
       ),
     },
 
-    // app-supplied — no backend row; the platform loads the schema from the
-    // browser when the model needs the tool (sent with each job if agent-bound)
+    // app-supplied — no backend row; sent with every job as one of its
+    // client_tools, deferred until the platform's tool_search finds it
     query_customer_api: {
       run: ({ resource }) => fetchFromMyApi(resource),
       definition: {
         description: 'Look up records in this app\'s own customer API.',
         input_schema: { type: 'object', properties: { resource: { type: 'string' } } },
         requires_approval: true,
+        defer_loading: true,
       },
     },
   }}
@@ -1923,7 +1936,7 @@ throws or rejects is answered
 `{ error: "'<slug>' failed in this application: <message>" }`, with the message cut
 to 500 characters, so the model learns that the call failed. A call for a
 slug with no `run` registered is answered with an error (see [A tool that is no
-longer there](#client-skills-and-the-host-catalogue)).
+longer there](#the-apps-tools-and-skills)).
 
 ### Fields
 
@@ -1931,7 +1944,7 @@ longer there](#client-skills-and-the-host-catalogue)).
 | --- | --- | --- | --- |
 | `run` | client tools | — | Executes the call. `(input, context) => result` |
 | `preview` | server tools | — | Receives the output. `(output, context) => void` |
-| `definition` | client tools | — | `{ description, input_schema, requires_approval?, share_with_sub_agents?, skills? }`. In central mode the platform reads it from the browser when the model searches for or loads the tool ([host catalogue](#client-skills-and-the-host-catalogue)); with an agent bound it is sent as a `client_tools` entry on each job. Omit for a backend-registered tool. `share_with_sub_agents: true` lets a delegated sub-agent call it too — share a tool a worker needs to check its own result (a validator), not one that shows the user something; a handoff sub-agent receives every tool regardless. `skills` names the skills (the app's or the platform's) whose `load_skill` loads it. `defer_loading` is deprecated and does nothing: every app tool now loads on demand |
+| `definition` | client tools | — | `{ description, input_schema, requires_approval?, share_with_sub_agents?, defer_loading? }`, sent as a `client_tools` entry on every job ([the app's tools](#the-apps-tools-and-skills)). Omit for a backend-registered tool. `defer_loading: true` keeps it out of the model's context until `tool_search` finds it. `share_with_sub_agents: true` lets a delegated sub-agent call it too — share a tool a worker needs to check its own result (a validator), not one that shows the user something; a handoff sub-agent receives every tool regardless |
 | `autoRun` | server tools | `true` | `false` makes the preview click-only |
 | `show` | both | `true` | `false` offers no action control |
 | `label` | both | `labels.openPreview` / `labels.openResult` | Button text. Ignored when `render` is given |
@@ -1956,7 +1969,7 @@ once-per-step guard cannot survive the page load.
 The same map can be set on the client instead of passed as a prop:
 
 ```ts
-client.setTools({ generate_checklist: { preview: openChecklist } });
+client.setTools({ generate_structured_output: { preview: openResult } });
 ```
 
 ## Theming
@@ -2125,12 +2138,68 @@ Publishing: bump `version` in `package.json`, then `npm run release:chatbot` fro
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
 
+## Migrating from 5.0 (5.1)
+
+**Not published yet** (2026-12-17): like 5.0, develop against it linked. It needs
+a platform with the invoked skill (its `refactor/mcp-standards` line, 2026-12-17):
+an older Gateway ignores `invoked_skill`, and the run still reads the `/name` the
+message starts with.
+
+Nothing a 5.0 host does changes. New, all optional:
+
+- **`skills` prop** — the composer's `/` picker, a chosen skill's chip, and
+  `invoked_skill` on the job (see [Choosing a skill](#choosing-a-skill-the--picker)).
+  With it, `useChatState`'s `canPickSkills`, `skills`, `skillsStatus` and
+  `canManageSkills`, and `useChatActions().refreshSkills()` / `manageSkills()`.
+- **`standingContext` prop** — "Memory & instructions" through the host's own
+  backend instead of the Gateway (see [Memory & instructions](#memory--instructions)).
+- **`sendMessage(text, files?, options?)`** — `options.invokedSkill`; the
+  `message.sent` event carries it as `invokedSkill`. `StreamChatClient.sendMessage`
+  takes the same `options` sixth; a client of a host's own may ignore it.
+- **`MessageProps.invokedSkill`** — a user's message draws the chip.
+- **Exports:** `ChatSkill`, `SkillsAdapter`, `SkillsStatus`, `SendMessageOptions`,
+  `SkillPicker`, `SkillChip`, and the pure helpers `pickableSkills`,
+  `groupSkills`, `filterSkills`, `slashTokenAt`, `typedSkill`, `skillPrompt`,
+  `withoutSkillPrefix` and `invokedSkillOf`.
+- **Labels:** `skillPicker`, `mySkills`, `systemSkills`, `manageSkills`,
+  `loadingSkills`, `skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`,
+  `chosenSkill`, `removeSkill`. **Icon:** `skills`.
+- **Fixed:** the activity line counts the platform's `tool_search` as a search
+  ("searched 2 times"), not as a tool it ran.
+
+## Migrating from 4.6 (5.0)
+
+**Not published yet** (2026-12-16): npm has 4.6.0, and `package.json` says
+5.0.0. Develop against it linked (see [Developing against a linked
+host](#developing-against-a-linked-host)); bump a host's dependency to `^5.0.0`
+only once it is published.
+
+**For the platform's ADR-024** (its `refactor/mcp-standards` line, 2026-12-10 and
+2026-12-11), which removed the host catalogue and the client skills a browser
+served. Against it 4.6 sent `host_catalogue`, which is ignored, and no
+definitions, so a central-mode run saw none of the app's tools. A platform from
+before ADR-024 still needs 4.6.
+
+- **Changed:** every job carries the app's `client_tools`, with or without an
+  agent (see [The app's tools and skills](#the-apps-tools-and-skills)).
+  `defer_loading` means something again: set it on the tools a turn seldom needs.
+- **Removed:** the `skills` prop, `GatewayStreamClient.setSkills` and `getSkills`,
+  the `ClientSkillDefinition` type, a definition's `skills` and `loads_with`
+  (sent no more if a host still sets them), and the host catalogue:
+  `HOST_REQUEST_SLUG`, `isHostRequestSlug`, `answerHostRequest` and their types.
+  Register the app's skills on the platform instead.
+- **Removed with it:** the parked readers that kept answering host requests for
+  a conversation the user had left. Parking a conversation still keeps its turn
+  re-openable, and a client tool call made meanwhile waits for the replay, as
+  before.
+- **Kept, for transcripts from before ADR-024:** the rows of the four old
+  meta-tools, and `LEGACY_HOST_REQUEST_SLUG` / `isLegacyHostRequest`, under which
+  their host requests are still hidden and never answered.
+- **Added:** the `tool_search` row, "Loaded tools · …" for what it found.
+
 ## Migrating from 4.5 (4.6)
 
-**Not published yet** (2026-12-14): npm has 4.5.5, and `package.json` says
-4.6.0. Develop against it linked (see [Developing against a linked
-host](#developing-against-a-linked-host)); bump a host's dependency to `^4.6.0`
-only once it is published, or `yarn install` there fails to resolve it.
+**Published** 2026-12-14.
 
 **The composer's tools menu is gone** (2026-12-14). It listed the platform's
 user-enabled tools through `GET /v1/user/tools/enablable`, which the platform
