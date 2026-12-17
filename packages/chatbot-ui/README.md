@@ -25,9 +25,11 @@ changes — not on every streamed token.
 - [A fixed agent for one screen](#a-fixed-agent-for-one-screen)
 - [Meta-tool steps](#meta-tool-steps)
 - [The app's tools and skills](#the-apps-tools-and-skills)
+- [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
 - [Migrating from 4.5 (4.6)](#migrating-from-45-46)
 - [Migrating from 4.1 (4.2)](#migrating-from-41-42)
@@ -115,6 +117,7 @@ call re-renders on every change unless it is paired with an equality function;
 | `isLoadingConversations`, `isLoadingMore`, `hasMore` | The list's paging. |
 | `search` | `{ query, results, isSearching }` — the active search, if any. |
 | `registeredTools`, `enabledToolIds`, `handledToolSlugs` | Tools: the host's handlers, the tools the next jobs offer from their first step (`enabled_tool_ids`), and the slugs the host handles. *Until 4.6 also `enablableTools`, the tools menu's list.* |
+| `canPickSkills`, `skills`, `skillsStatus`, `canManageSkills` | The `/` picker (5.1): whether the provider has a `skills` adapter, the skills the user may choose as last listed (`ChatSkill[]`), where the last read stands (`'idle'`, `'loading'`, `'ready'` or `'failed'`), and whether the adapter has `onManage`. See [Choosing a skill](#choosing-a-skill-the--picker). |
 
 ## Acting: `useChatActions`
 
@@ -136,7 +139,7 @@ closure to capture: every call acts on the current state.
 | `saveArtifact(jobUuid, file, options?)` | `saveFile` with `isArtifact: true` — listed under "Artifacts". A block's Save passes its `blockKey` prop (`options.blockKey`), which marks that block "Saved". |
 | `saveGeneratedFile(attachmentUuid)` | Saves a file the application generated (an export) as an artifact: the storage API copies it. Resolves to the copy (the existing one when saved before); rejects with the server's reason (409 `NOT_GENERATED` for an upload or an artifact), or at once without a storage API. |
 | `deleteArtifact(attachmentUuid)` | Deletes one of the user's artifacts; rejects when the server refuses. |
-| `sendMessage(text, attachedFiles?)` | Sends a message in the active conversation (a new one when none is active). |
+| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; start `text` with its `/name` too (`skillPrompt(name, args)`). |
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
@@ -152,6 +155,7 @@ closure to capture: every call acts on the current state.
 | `setEnabledToolIds(ids)` | Names the tools the next jobs offer from their first step (`enabled_tool_ids`), the full list each time. *Until 4.6 the user's switches in the tools menu, saved in `localStorage` (`chatbot-ui:enabled-tools`); nothing is saved now.* |
 | `focusComposer()` | Focuses the composer, unless the user is already typing somewhere. |
 | `setComposerText(text)` | Replaces the composer's text and focuses it — to prefill a prompt from a page button. Leaves the Artifacts view, which stands where the composer is. |
+| `refreshSkills()`, `manageSkills()` | Reads the skills again through the `skills` adapter, resolving once the read settled — after the host's settings changed one, say — and calls the adapter's `onManage`. Since 5.1. |
 
 ## Reacting: `useChatEvent`
 
@@ -168,7 +172,7 @@ other handlers.
 | --- | --- | --- |
 | `chat.opened`, `chat.closed` | — | `isOpen` changes, whoever changed it (an action or a controlled prop). |
 | `sidebar.opened`, `sidebar.closed` | — | `isSidebarOpen` changes, the same way. |
-| `message.sent` | `{ text }` | `sendMessage` is called. |
+| `message.sent` | `{ text, invokedSkill }` | `sendMessage` is called. `invokedSkill` is the skill the user chose, or `null` (5.1). |
 | `conversation.created` | — | `newChat` is called. |
 | `conversation.selected` | `{ conversationId }` | A conversation was loaded. |
 | `conversation.starred` | `{ conversationId, starred }` | The server accepted a star or unstar. |
@@ -204,6 +208,8 @@ or `useChatEvent('sidebar.opened', …)`. To *replace* the default, control
 | `storageApiUrl`, `accessToken` | `''`, `null` | Attachments and authenticated images; with both, the conversation files button, the Artifacts entry and `saveFile` / `saveArtifact`. |
 | `userName` | `labels.defaultUserName` (`'User'`) | Fills `{name}` in the greeting. |
 | `tools` | — | See [The `tools` prop](#the-tools-prop). |
+| `skills` | — | `{ list, onManage? }`: the skills the composer's `/` picker offers, listed through the host's own backend. See [Choosing a skill](#choosing-a-skill-the--picker). Since 5.1. |
+| `standingContext` | — | `{ list, create, update, remove }`: "Memory & instructions" through the host's own backend instead of the Gateway. See [Memory & instructions](#memory--instructions). Since 5.1. |
 | `config` | — | See [Configuration](#configuration). Memoise it. |
 | `open`, `defaultOpen`, `onOpenChange` | uncontrolled, `true` | Presence. |
 | `sidebarOpen`, `defaultSidebarOpen`, `onSidebarOpenChange` | uncontrolled, `false` | The conversation sidebar. |
@@ -569,9 +575,33 @@ it opens:
   names use the text without its markers (`entryPlainText`). An end date is
   the last day, inclusive, in UTC; one before today is refused.
 
-Shown when `header.standingContext` is on (the default) and the client can
-reach it (`canManageStandingContext`: `GatewayStreamClient`'s
-`listStandingContext()`). Since 4.5 `header.standingContext` also takes
+**Through the host's own backend** (since 5.1). Give the provider a
+`standingContext` adapter — `{ list, create, update, remove }`, the shape of
+`StandingContextService` — and the dialog reads and writes through it instead
+of the Gateway: for a host that keeps every administrative call on its own
+backend and leaves the browser only the job's own traffic. Each call rejects
+with the refusal's `status` and `reason`, as the Gateway gives them, so the
+dialog says the same words. An entry may leave out `editable`: the user's own
+(`scope: 'user'`) are then theirs to change, the organisation's not. `list`
+returns the user's own and, where the dialog shows them, the organisation's.
+
+```tsx
+<ChatbotProvider
+  client={client}
+  standingContext={{
+    // Your backend's own routes, which call the platform's partner API.
+    list: () => backend.listMyEntries(),
+    create: draft => backend.createMyEntry(draft),
+    update: (uuid, changes) => backend.updateMyEntry(uuid, changes),
+    remove: uuid => backend.deleteMyEntry(uuid),
+  }}
+>
+```
+
+Shown when `header.standingContext` is on (the default) and the provider has
+a `standingContext` adapter or the client can reach it
+(`canManageStandingContext`: `GatewayStreamClient`'s `listStandingContext()`).
+Since 4.5 `header.standingContext` also takes
 `{ personal, workspace }` (`StandingContextOptions`): which parts the dialog
 shows, a part left out staying on — `{ workspace: false }` for a host that
 shows the organisation's on its own screens, `{ personal: false }` for one that
@@ -626,8 +656,9 @@ steps only — meta-tool calls, refusals and the sub-agent hand-off are free and
 counted.
 
 **Density.** `'comfortable'` is the roomy box: the text above a row of buttons.
-`'compact'` is a single 48px row — attach and tools on the left, mic and send on
-the right, the text between them — with the disclaimer and the usage ring on the
+`'compact'` is a single 48px row — attach and, with a `skills` adapter, the `/`
+button on the left (the tools button until 4.6), mic and send on the right, the
+text between them — with the disclaimer and the usage ring on the
 footer line beneath. `'auto'`, the default, is comfortable while the
 conversation is empty, where the composer is the page, and compact once it has
 messages, where the height belongs to the transcript. On that footer line the
@@ -745,7 +776,10 @@ The keys, by area: header (`brandTitle`, `openSidebar`, `closeSidebar`, `newChat
 `dropFiles`, `addAttachment`, `attachmentsUnavailable`, `removeAttachment`,
 `uploadingFiles`¹, `unsupportedFileType`, `fileTooLarge`, `uploadNeedsStorageUrl`,
 `uploadNeedsToken`, `uploadFailed`, `tools`, `voiceInput`, `send`,
-`waitingForUploads`, `stop`, `stopping`, `disclaimer`); messages
+`waitingForUploads`, `stop`, `stopping`, `disclaimer`); the skill picker (5.1:
+`skillPicker`, `mySkills`, `systemSkills`, `manageSkills`, `loadingSkills`,
+`skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`, `chosenSkill`,
+`removeSkill`); messages
 (`assistantName`, `copy`, `copied`, `reply`, `edit`, `retry`, `continue`,
 `thinking`, `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
 `toolRunning`, `toolFailed`, `toolRan`, `openResult`, `openPreview`,
@@ -840,7 +874,7 @@ theme.
 `star`, `starFilled`, `sectionCollapsed`, `sectionExpanded`, `promptRow`, `delete`,
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
-`scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
+`skills` (the composer's `/` button and a chosen skill's chip, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1473,7 +1507,7 @@ token:
 
 | Call | Used for |
 | --- | --- |
-| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. A job without `agent_id` carries `host_catalogue=true` (and no `client_tools`); one with an agent carries `client_tools`. Every job carries `block_languages` (a JSON array) when the page draws rich blocks. |
+| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
@@ -1481,7 +1515,7 @@ token:
 | `GET conversations/{id}` | Opening a conversation. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
-| `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. |
+| `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
 | `DELETE conversations/{id}` | Deleting (204). |
 
 ## Your own layout
@@ -1746,16 +1780,94 @@ the browser runs the call when the model makes it:
 its skills there, for its partner, one of its applications or a user, in the Agent
 Skills format (a `SKILL.md` with a `name` of lowercase letters, digits and hyphens
 and a `description` of at most 1 024 characters, plus its files), and every run
-those scopes reach lists them; the model loads one with `load_skill`. A skill
-brings no tools: the ones it needs are the app's, found by `tool_search`. The
-`skills` prop, `setSkills` and `ClientSkillDefinition` are gone (see [Migrating
-from 4.6](#migrating-from-46-50)).
+those scopes reach lists them; the model loads one with `load_skill`, or the user
+chooses one in the composer (since 5.1, see [Choosing a skill](#choosing-a-skill-the--picker)).
+A skill brings no tools: the ones it needs are the app's, found by `tool_search`.
+5.0's removal of the `skills` prop, `setSkills` and `ClientSkillDefinition` stands
+(see [Migrating from 4.6](#migrating-from-46-50)): 5.1's `skills` prop lists
+skills for the picker, it sends none.
 
 **A tool that is no longer there.** The page that registered a tool may change
 while a turn runs. A `client_tool_call` for a slug with no `run` here is answered
 `{ error: "No handler for '<slug>' is registered in this application right now." }`,
 so the model can say so — not, as before 4.0, a `{ status: 'previewed' }` success
 for a call that never ran.
+
+## Choosing a skill: the `/` picker
+
+Since 5.1. The user picks a skill for their message, and the platform loads it
+before the model's first step (its ADR-024 §7, amendment of 2026-12-17), as
+Claude Code runs a `/name` skill itself: the model starts with the skill in
+front of it rather than deciding whether to load it.
+
+**The host lists the skills.** Pass the provider a `skills` adapter:
+
+```tsx
+<ChatbotProvider
+  client={client}
+  skills={{
+    // Through your backend, which reads the platform's partner API
+    // (`GET …/tenants/{tenant}/users/{user}/capabilities`): its `skills` as they come.
+    list: () => backend.myCapabilities().then(capabilities => capabilities.skills),
+    onManage: () => navigate('/settings/ai#skills'),
+  }}
+>
+```
+
+`list` resolves to `ChatSkill`s — the platform's capabilities listing passes
+through unchanged: `name` (as typed after `/`: `build-checklist`, or
+`<server>:<skill>` for an MCP server's), `description`, `source` (`'mine'` for
+the user's own, anything else is the system's), and `user_invocable` and
+`enabled`. The library drops a skill whose `user_invocable` is `false` (its
+`SKILL.md` keeps it for the model) or whose `enabled` is `false` (the user
+switched it off), and a second of one name. It is read when the chat opens and
+each time the picker opens, one read at a time; `refreshSkills()` reads it again
+on demand. The library never lists skills from the platform itself: a host whose
+rule is that administration goes through its own backend keeps it that way. The
+adapter may be written inline: it is keyed on whether there is one, not on its
+identity.
+
+**The picker.** With an adapter the composer has a `/` button
+(`labels.skillPicker`, `icons.skills`), and a `/` typed as the message's first
+character opens the picker too — the button only puts the `/` there. It lists
+**My skills** (`labels.mySkills`) and **System skills** (`labels.systemSkills`),
+filtered by what follows the `/`: a name that starts with it first, then one
+that holds it, then a description that does (a server's skill is found by its
+own name as well). The arrows move, Enter or Tab chooses, Escape closes it until
+the text after the `/` changes, and leaving the box closes it. Focus stays in the
+text box, which names the list and its active row (`aria-controls`,
+`aria-activedescendant`, `aria-autocomplete="list"`), so a screen reader follows
+the rows while the user types. Under the list come **Try again**
+(`labels.retrySkills`) after a failed read, and **Manage skills**
+(`labels.manageSkills`) when the adapter has `onManage`; Enter on a query that
+matches no skill sends the message, unless the user moved to one of those. The
+picker sits above the composer at its start, or, in a chat 520px wide or less
+(a container query on the composer's box), as a sheet across the whole box with
+rows tall enough for a finger.
+
+**The chip.** A chosen skill is a chip above the text (`SkillChip`, its remove
+button `labels.removeSkill`; Backspace at the very start removes it too), and
+what was typed after the `/` token stays as the skill's arguments. A chip with
+no text is a message on its own.
+
+**What is sent.** `/name`, then the arguments, as the message's text
+(`skillPrompt(name, args)`), and the name as the job's `invoked_skill`. The
+platform strips the `/name` from the arguments; where `invoked_skill` is not
+read, the text still invokes the skill. A typed `/name …` that names one of the
+user's skills is sent the same way without being picked; one that names none is
+sent as typed. Send one yourself with
+`useChatActions().sendMessage(skillPrompt(name, args), files, { invokedSkill: name })`.
+The Gateway refuses a skill the user cannot reach with `422 SKILL_NOT_AVAILABLE`,
+and the turn shows the refusal as any other.
+
+**In the transcript.** The message shows the chip and its text without the
+`/name`, live and when the conversation is opened again: the platform's load of a
+chosen skill comes before the turn's first model step, and `invokedSkillOf(job)`
+reads it back from the history (a load after a model step is the model's own
+choice). The turn's activity then starts with "Loaded skill · name".
+
+Without a `skills` adapter there is no button and no picker, and a typed
+`/name` is sent as text, which the platform also reads.
 
 ## The `tools` prop
 
@@ -2025,6 +2137,35 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 5.0 (5.1)
+
+**Not published yet** (2026-12-17): like 5.0, develop against it linked. It needs
+a platform with the invoked skill (its `refactor/mcp-standards` line, 2026-12-17):
+an older Gateway ignores `invoked_skill`, and the run still reads the `/name` the
+message starts with.
+
+Nothing a 5.0 host does changes. New, all optional:
+
+- **`skills` prop** — the composer's `/` picker, a chosen skill's chip, and
+  `invoked_skill` on the job (see [Choosing a skill](#choosing-a-skill-the--picker)).
+  With it, `useChatState`'s `canPickSkills`, `skills`, `skillsStatus` and
+  `canManageSkills`, and `useChatActions().refreshSkills()` / `manageSkills()`.
+- **`standingContext` prop** — "Memory & instructions" through the host's own
+  backend instead of the Gateway (see [Memory & instructions](#memory--instructions)).
+- **`sendMessage(text, files?, options?)`** — `options.invokedSkill`; the
+  `message.sent` event carries it as `invokedSkill`. `StreamChatClient.sendMessage`
+  takes the same `options` sixth; a client of a host's own may ignore it.
+- **`MessageProps.invokedSkill`** — a user's message draws the chip.
+- **Exports:** `ChatSkill`, `SkillsAdapter`, `SkillsStatus`, `SendMessageOptions`,
+  `SkillPicker`, `SkillChip`, and the pure helpers `pickableSkills`,
+  `groupSkills`, `filterSkills`, `slashTokenAt`, `typedSkill`, `skillPrompt`,
+  `withoutSkillPrefix` and `invokedSkillOf`.
+- **Labels:** `skillPicker`, `mySkills`, `systemSkills`, `manageSkills`,
+  `loadingSkills`, `skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`,
+  `chosenSkill`, `removeSkill`. **Icon:** `skills`.
+- **Fixed:** the activity line counts the platform's `tool_search` as a search
+  ("searched 2 times"), not as a tool it ran.
 
 ## Migrating from 4.6 (5.0)
 

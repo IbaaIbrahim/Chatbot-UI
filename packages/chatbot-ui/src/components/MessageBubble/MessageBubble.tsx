@@ -17,6 +17,8 @@ import { formatLabel, type ChatLabels } from '../../common/labels';
 import type { ChatFormat } from '../../common/i18n';
 import { toPlainText } from '../../common/markdownBlocks';
 import { MarkdownContent } from '../MarkdownContent/MarkdownContent';
+import { SkillChip } from '../SkillPicker/SkillChip';
+import { withoutSkillPrefix } from '../../common/skills';
 import {
     AttachmentViewerModal,
     getFileIcon,
@@ -202,6 +204,12 @@ export interface MessageProps {
     replyToMessageId?: string;
     replyToContent?: string;
     replyToRole?: string;
+    /**
+     * The skill the user chose for this message (since 5.1), drawn as a chip
+     * before its text, with the text's own `/name` left out. Set as the message
+     * is sent, and from the turn's history (`invokedSkillOf`) on a reload.
+     */
+    invokedSkill?: string | null;
     // Branching
     parentMessageId?: string;
     branchPoint?: boolean;
@@ -1430,6 +1438,10 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
     const [displayContent, setDisplayContent] = useState('');
     const [isEditing, setIsEditing] = useState(false);
     const [editText, setEditText] = useState('');
+    // A user's message sent with a skill: the skill as a chip, and the text
+    // without its `/name` (since 5.1). Copy and edit keep the text as sent.
+    const invokedSkill = role === 'user' && props.invokedSkill ? props.invokedSkill : null;
+    const shownText = invokedSkill ? withoutSkillPrefix(displayContent, invokedSkill) : displayContent;
     const hasFiredCompleteRef = useRef(false);
     const legacyBubbleRef = useRef<HTMLDivElement>(null);
     const [selectionPopup, setSelectionPopup] = useState<{ text: string; top: number; left: number } | null>(null);
@@ -1630,6 +1642,12 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                     <AttachmentList attachments={attachments} />
                 )}
 
+                {invokedSkill && !isEditing && (
+                    <div className="cb-message-skill">
+                        <SkillChip name={invokedSkill} />
+                    </div>
+                )}
+
                 {isEditing && role === 'user' ? (
                     <div className="cb-edit-container">
                         <textarea
@@ -1652,11 +1670,11 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                             </button>
                         </div>
                     </div>
-                ) : (
+                ) : shownText === '' && invokedSkill ? null : (
                     <div className={`cb-message-bubble ${role}`}>
                 <div className="cb-markdown-content" dir="auto">
                             <MarkdownContent
-                                content={displayContent}
+                                content={shownText}
                                 // One text for the whole turn here (a client that
                                 // streams without step sequences), so while the turn
                                 // runs, its text is still arriving.

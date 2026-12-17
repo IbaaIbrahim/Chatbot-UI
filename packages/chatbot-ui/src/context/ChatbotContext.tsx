@@ -13,8 +13,10 @@ import {
 import { isClientTool } from '../common/toolConfig';
 import type { ToolConfig } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
-import type { AttachedFile, ConversationDetail, UserCredits } from '../api/types';
-import type { StandingContextService } from '../store/types';
+import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
+import type { SkillsAdapter, SkillsStatus, StandingContextService } from '../store/types';
+import { pickableSkills, type ChatSkill } from '../common/skills';
+import { withEditable } from '../common/standingContext';
 import { summarizeUsage } from '../common/usageSummary';
 import { creditAlertFor, creditAlertKey } from '../common/creditAlert';
 import { resolveChatbotConfig } from '../common/chatbotConfig';
@@ -117,6 +119,22 @@ export interface ChatbotProviderProps {
      * the application or the user (ADR-024 §7), and every run sees them.
      */
     tools?: Record<string, ToolConfig>;
+    /**
+     * The skills the composer's `/` picker offers, listed by the host through
+     * its own backend (since 5.1): with it the composer has a `/` button, `/`
+     * typed first opens the picker, and a chosen skill rides on the job as
+     * `invoked_skill`. Without it there is no picker; a typed `/name` is still
+     * sent as text, which the platform also reads.
+     */
+    skills?: SkillsAdapter;
+    /**
+     * Reads and writes "Memory & instructions" through the host's own backend
+     * instead of the Gateway (since 5.1). Each call rejects with the refusal's
+     * `status` and `reason` as the Gateway gives them. An entry may leave out
+     * `editable`: the user's own (`scope: 'user'`) are then theirs to change.
+     * Without it the client's own calls are used, as before.
+     */
+    standingContext?: StandingContextService;
     /** Labels, icons, which controls exist and the welcome content. See `ChatbotConfig`. */
     config?: ChatbotConfig;
 
@@ -174,6 +192,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     onEvent,
     allowLocalNetworkAccess = false,
     tools,
+    skills: skillsAdapter,
+    standingContext: standingContextAdapter,
     config,
     open: openProp,
     defaultOpen = true,
@@ -474,17 +494,89 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
 
     // --- Memory & instructions: the user's standing context (since 4.4, ADR-021) ---
     const [isStandingContextOpen, setStandingContextOpen] = useState(false);
-    const canManageStandingContext = Boolean(activeClient && 'listStandingContext' in activeClient);
+    // A host's adapter (since 5.1) goes through the host's backend; read
+    // through a ref, so an adapter written inline changes nothing downstream.
+    const standingAdapterRef = useRef(standingContextAdapter);
+    standingAdapterRef.current = standingContextAdapter;
+    const hasStandingAdapter = Boolean(standingContextAdapter);
+    const canManageStandingContext = hasStandingAdapter
+        || Boolean(activeClient && 'listStandingContext' in activeClient);
     const standingContext = useMemo((): StandingContextService => {
-        const gateway = canManageStandingContext ? (activeClient as GatewayStreamClient) : null;
         const unavailable = () => Promise.reject(new Error('This client cannot read standing context.'));
+        if (hasStandingAdapter) {
+            const adapter = () => standingAdapterRef.current;
+            return {
+                list: () => adapter()?.list().then(entries => entries.map(withEditable)) ?? unavailable(),
+                create: draft => adapter()?.create(draft).then(withEditable) ?? unavailable(),
+                update: (uuid, changes) => adapter()?.update(uuid, changes).then(withEditable) ?? unavailable(),
+                remove: uuid => adapter()?.remove(uuid) ?? unavailable(),
+            };
+        }
+        const gateway = canManageStandingContext ? (activeClient as GatewayStreamClient) : null;
         return {
             list: () => (gateway ? gateway.listStandingContext() : unavailable()),
             create: draft => (gateway ? gateway.createStandingEntry(draft) : unavailable()),
             update: (uuid, changes) => (gateway ? gateway.updateStandingEntry(uuid, changes) : unavailable()),
             remove: uuid => (gateway ? gateway.deleteStandingEntry(uuid) : unavailable()),
         };
-    }, [activeClient, canManageStandingContext]);
+    }, [activeClient, canManageStandingContext, hasStandingAdapter]);
+
+    // --- Skills: what the composer's `/` picker offers (since 5.1) ---
+    // The adapter is read through a ref and keyed on whether there is one, not
+    // on its identity: a host writing `skills={{ list, onManage }}` inline must
+    // not re-read the list on every render.
+    const skillsAdapterRef = useRef(skillsAdapter);
+    skillsAdapterRef.current = skillsAdapter;
+    const canPickSkills = Boolean(skillsAdapter);
+    const canManageSkills = Boolean(skillsAdapter?.onManage);
+    const [skills, setSkills] = useState<ChatSkill[]>([]);
+    const [skillsStatus, setSkillsStatus] = useState<SkillsStatus>('idle');
+    // One read at a time, and a read for an earlier client (another user,
+    // perhaps) is dropped when it lands.
+    const skillsReadRef = useRef<Promise<void> | null>(null);
+    const skillsGenerationRef = useRef(0);
+
+    useEffect(() => {
+        skillsGenerationRef.current += 1;
+        skillsReadRef.current = null;
+        setSkills([]);
+        setSkillsStatus('idle');
+    }, [activeClient, canPickSkills]);
+
+    const refreshSkills = useCallback((): Promise<void> => {
+        const adapter = skillsAdapterRef.current;
+        if (!adapter) return Promise.resolve();
+        if (skillsReadRef.current) return skillsReadRef.current;
+        const generation = skillsGenerationRef.current;
+        setSkillsStatus('loading');
+        const read = Promise.resolve()
+            .then(() => adapter.list())
+            .then(
+                listed => {
+                    if (generation !== skillsGenerationRef.current) return;
+                    setSkills(pickableSkills(listed));
+                    setSkillsStatus('ready');
+                },
+                error => {
+                    if (generation !== skillsGenerationRef.current) return;
+                    console.error('[chatbot-ui] listing skills failed', error);
+                    setSkillsStatus('failed');
+                }
+            )
+            .finally(() => {
+                if (skillsReadRef.current === read) skillsReadRef.current = null;
+            });
+        skillsReadRef.current = read;
+        return read;
+    }, []);
+
+    const manageSkills = useCallback(() => skillsAdapterRef.current?.onManage?.(), []);
+
+    // Read when the chat opens, so the picker has them at the first `/`; the
+    // composer reads them again each time the picker opens.
+    useEffect(() => {
+        if (isOpen && canPickSkills) void refreshSkills();
+    }, [isOpen, canPickSkills, activeClient, refreshSkills]);
 
     // A failed read leaves the last figures in place: a notice that vanished
     // because the network blinked would let a user who is out try to send.
@@ -547,9 +639,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     useEffect(() => () => titleRefreshTimers.current.forEach(timer => window.clearTimeout(timer)), []);
 
     const sendMessage = useCallback(
-        async (text: string, attachedFiles?: AttachedFile[]) => {
+        async (text: string, attachedFiles?: AttachedFile[], options?: SendMessageOptions) => {
             const startsThread = !(activeConversationId || gateway?.getConversationId?.());
-            await sendStreamMessage(text, attachedFiles);
+            await sendStreamMessage(text, attachedFiles, options);
             fetchConversations();
             if (startsThread) {
                 titleRefreshTimers.current = TITLE_REFRESH_DELAYS_MS.map(delay =>
@@ -735,6 +827,11 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         registeredTools,
         enabledToolIds,
         handledToolSlugs,
+
+        canPickSkills,
+        skills,
+        skillsStatus,
+        canManageSkills,
     };
 
     // --- What the actions do, as of this render ---
@@ -842,9 +939,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             });
         },
 
-        sendMessage: async (text, attachedFiles) => {
-            events.emit('message.sent', { text });
-            await sendMessage(text, attachedFiles);
+        sendMessage: async (text, attachedFiles, options) => {
+            events.emit('message.sent', { text, invokedSkill: options?.invokedSkill?.trim() || null });
+            await sendMessage(text, attachedFiles, options);
         },
         stopTurn,
         retryTurn,
@@ -899,6 +996,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
                 composerRef.current?.focus();
             }
         },
+
+        refreshSkills,
+        manageSkills,
     };
     const servicesNow: ChatServices = { fetchAuthenticatedUrl, getFileDownloadUrl, fetchCredits, standingContext };
 
@@ -998,7 +1098,7 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         saveArtifact: (jobUuid, file, options) => latest.current.saveArtifact(jobUuid, file, options),
         saveGeneratedFile: attachmentUuid => latest.current.saveGeneratedFile(attachmentUuid),
         deleteArtifact: attachmentUuid => latest.current.deleteArtifact(attachmentUuid),
-        sendMessage: (text, attachedFiles) => latest.current.sendMessage(text, attachedFiles),
+        sendMessage: (text, attachedFiles, options) => latest.current.sendMessage(text, attachedFiles, options),
         stopTurn: () => latest.current.stopTurn(),
         retryTurn: () => latest.current.retryTurn(),
         continueTurn: () => latest.current.continueTurn(),
@@ -1018,5 +1118,7 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         setEnabledToolIds: ids => latest.current.setEnabledToolIds(ids),
         focusComposer: () => latest.current.focusComposer(),
         setComposerText: text => latest.current.setComposerText(text),
+        refreshSkills: () => latest.current.refreshSkills(),
+        manageSkills: () => latest.current.manageSkills(),
     };
 }
