@@ -118,6 +118,15 @@ export function endDateInstant(date: string): string {
 }
 
 /** Whether `entry` is still told to the assistant: active, and not past its end date. */
+/**
+ * An entry a host's `standingContext` adapter returned, with `editable` filled
+ * in when the host's backend leaves it out (since 5.1): the user's own entries
+ * are theirs to change, the organisation's are not.
+ */
+export function withEditable(entry: StandingEntry): StandingEntry {
+    return typeof entry.editable === 'boolean' ? entry : { ...entry, editable: entry.scope === 'user' };
+}
+
 export function isInForce(entry: StandingEntry): boolean {
     return entry.status === 'active' && !entry.expired;
 }

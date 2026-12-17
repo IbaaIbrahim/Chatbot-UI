@@ -5,6 +5,7 @@ import {
     ConversationListFilters,
     ConversationListResponse,
     ConversationSummary,
+    SendMessageOptions,
     StandingEntry,
     StandingEntryChanges,
     StandingEntryDraft,
@@ -14,10 +15,9 @@ import { parseToolOutput } from './toolOutput';
 import { createUuid } from '../common/uuid';
 import { netFetch } from '../common/localNetwork';
 import { isClientTool, isServerTool } from '../common/toolConfig';
-import type { ClientSkillDefinition, ClientToolConfig, ToolConfig } from '../common/toolConfig';
-import { answerHostRequest, isHostRequestSlug } from '../common/hostCatalogue';
-import type { HostRequestAnswer } from '../common/hostCatalogue';
+import type { ClientToolConfig, ToolConfig } from '../common/toolConfig';
 import { blockLanguagesOf } from '../common/markdownBlocks';
+import { isLegacyHostRequest } from '../common/metaTools';
 import { labelledError } from '../common/i18n';
 
 // The tool contract moved to ../common/toolConfig so that one module owns it
@@ -33,11 +33,10 @@ export interface GatewayStreamClientConfig {
     /**
      * A fixed agent for this client's jobs, for a screen that must always talk
      * to one specialist (a "create a template with AI" page, say). Sent as
-     * ``agent_id``, with every client tool's definition as ``client_tools``;
-     * without one the platform runs its central mode, which loads whatever
-     * tools and skills the turn needs — the application's included, read from
-     * this browser on demand (see {@link GatewayStreamClient.setSkills}). Not
-     * persisted — see {@link GatewayStreamClient.setAgentId}.
+     * ``agent_id``; without one the platform runs its central agent. Either
+     * way every client tool's definition rides on the job as ``client_tools``
+     * (see {@link GatewayStreamClient.setTools}). Not persisted — see
+     * {@link GatewayStreamClient.setAgentId}.
      */
     agentId?: string | null;
     /**
@@ -86,8 +85,9 @@ export type HostContextProvider = () => HostContext | null | undefined;
  * Returned by ``GET /v1/user/agents``. Binding one is not cosmetic: the job
  * takes that agent's system prompt and its tool restrictions for the whole
  * run. A job sent with no ``agent_id`` runs the platform's **central mode**
- * instead — the application's central agent (or none) with only the four
- * meta-tools, loading the tools and skills the turn needs as it goes. Since
+ * instead — the application's central agent (or none), which finds deferred
+ * tools with ``tool_search`` and loads skills with ``load_skill`` as the turn
+ * needs them (platform ADR-024 §6). Since
  * 4.0 the library offers no picker; this stays as plain client API for a host
  * that wants to show or choose agents itself. See
  * {@link GatewayStreamClient.setAgentId}.
@@ -165,34 +165,12 @@ const RESUME_FIRST_FRAME_TIMEOUT_MS = 20000;
 const REPLAY_SETTLE_MS = 1000;
 
 /**
- * How many parked conversations keep a reader open for their host requests
- * (see {@link GatewayStreamClient.parkStream}).
- *
- * Each one is another long-lived connection to Stream Edge, and a browser
- * speaking HTTP/1.1 opens at most six to one host — the reader of the
- * conversation on screen and its reconnects included. Three leaves room for
- * those, and a user seldom leaves more than one turn running behind them.
- * Past the cap the longest-parked reader is stopped: the turn the user left
- * most recently is the likeliest to still be finding and loading its tools.
+ * The tool names the platform keeps for itself (``RESERVED_CLIENT_TOOL_NAMES``,
+ * platform ADR-024): the Gateway refuses a job whose ``client_tools`` names one
+ * (422 ``INVALID_CLIENT_TOOLS``), so one stray registration would fail every
+ * message. Such a tool is left out of ``client_tools``, with a warning.
  */
-const MAX_PARKED_READERS = 3;
-
-/**
- * The largest host answer this client posts as it is.
- *
- * The Gateway caps a tool-result body at 2 000 000 bytes
- * (``PROVIDER_RESULT_MAX_BYTES``), and it refuses a declared ``Content-Length``
- * over that *without reading the body*. Closing a connection that still has
- * unread upload data in it commonly resets it, so the browser may see a
- * network error with no status rather than the 413. The answer would then be
- * lost, and the run would wait out its whole host-request timeout. Measuring
- * first avoids the round trip. The headroom keeps a modest cut of the
- * platform's cap from reopening that gap before this constant follows it.
- */
-const HOST_ANSWER_MAX_BYTES = 2_000_000 - 64 * 1024;
-
-/** What a host answer too large to send is replaced with. */
-const HOST_ANSWER_TOO_LARGE = 'The application\'s answer was too large to send.';
+const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'run_sub_agent']);
 
 /**
  * How much of a thrown error's message reaches the model. Enough to say what
@@ -211,11 +189,6 @@ function describeRunFailure(slug: string, err: unknown): string {
         ? `${message.slice(0, RUN_ERROR_MAX_CHARS)}…`
         : message;
     return `'${slug}' failed in this application: ${bounded}`;
-}
-
-/** The size of ``text`` on the wire, which is what a byte cap counts. */
-function utf8ByteLength(text: string): number {
-    return new TextEncoder().encode(text).length;
 }
 
 /**
@@ -302,26 +275,6 @@ interface StreamSession {
     deferredClientCalls: Map<string, { event: any; payload: any }>;
     /** Fires once the replay burst goes quiet. See {@link _armReplayFlush}. */
     replayFlushTimer: ReturnType<typeof setTimeout> | null;
-    /**
-     * Host requests seen on a read that may be replaying, each on its own
-     * clock. See {@link GatewayStreamClient._holdHostRequest}.
-     */
-    heldHostRequests: Map<string, ReturnType<typeof setTimeout>>;
-    /**
-     * Whether this turn's job was sent with ``host_catalogue`` and so may ask
-     * this browser about the application's tools. Only such a turn gets a
-     * parked reader.
-     */
-    hostCatalogue: boolean;
-    /**
-     * The reader that keeps answering this turn's host requests while the
-     * conversation is parked, or ``null``. Separate from ``abort``: parking
-     * empties that slot, which is how {@link GatewayStreamClient.resumeStream}
-     * knows no reader is showing the conversation.
-     */
-    parkedReader: AbortController | null;
-    /** When the parked reader started, in start order; for the cap. */
-    parkedOrder: number;
 }
 
 /** The part of a session that survives a page load. */
@@ -329,11 +282,6 @@ interface PersistedLiveTurn {
     jobId: string;
     streamUrl: string;
     openedAtMs: number;
-    /**
-     * See {@link StreamSession.hostCatalogue}. Absent from a turn stored by
-     * 3.x, which never sent the flag, so absent reads as false.
-     */
-    hostCatalogue?: boolean;
 }
 
 interface PersistedSession {
@@ -404,11 +352,6 @@ export class GatewayStreamClient implements StreamChatClient {
      * ``run`` or ``preview`` is what says which end of the call it handles.
      */
     private tools: Record<string, ToolConfig> = {};
-    /**
-     * The application's own skills ("client skills"), served to the platform
-     * on request and never sent with a message. See {@link setSkills}.
-     */
-    private skills: ClientSkillDefinition[] = [];
     /** UUIDs of the tools this caller's jobs offer from their first step. */
     private enabledToolIds: string[] = [];
 
@@ -438,9 +381,6 @@ export class GatewayStreamClient implements StreamChatClient {
      * one reader, one credential" cannot be forgotten at a call site.
      */
     private sessions = new Map<string, StreamSession>();
-
-    /** Numbers parked readers in start order; see {@link MAX_PARKED_READERS}. */
-    private parkedReaderCount = 0;
 
     constructor(config: GatewayStreamClientConfig) {
         this.gatewayUrl = config.gatewayUrl.replace(/\/$/, '');
@@ -484,10 +424,6 @@ export class GatewayStreamClient implements StreamChatClient {
                 settledStepUuids: new Set(),
                 deferredClientCalls: new Map(),
                 replayFlushTimer: null,
-                heldHostRequests: new Map(),
-                hostCatalogue: turn.hostCatalogue === true,
-                parkedReader: null,
-                parkedOrder: 0,
             });
         }
     }
@@ -500,7 +436,6 @@ export class GatewayStreamClient implements StreamChatClient {
                 jobId: session.jobId,
                 streamUrl: session.streamUrl,
                 openedAtMs: session.openedAtMs,
-                hostCatalogue: session.hostCatalogue,
             };
         }
         writeSession({
@@ -514,18 +449,14 @@ export class GatewayStreamClient implements StreamChatClient {
      *
      * With an agent the job runs exactly that agent — its system prompt and
      * tool restrictions — which is what a screen built around one specialist
-     * wants, and every client tool's definition rides on the job as
-     * ``client_tools``. With none the platform runs central mode: the
-     * application's central agent, starting with only the four meta-tools and
-     * loading the tools and skills the turn calls for (shown as compact rows;
-     * see `describeMetaTool`). The job then carries ``host_catalogue`` instead
-     * of any definition, and this client answers the platform's host requests
-     * (see {@link setSkills}). A thread already bound to an agent on the server
-     * keeps it either way; its runs fetch the application's tools from this
-     * browser once, at their start.
+     * wants. With none the platform runs central mode: the application's
+     * central agent, which finds deferred tools with ``tool_search`` and loads
+     * skills with ``load_skill`` (shown as compact rows; see
+     * `describeMetaTool`). Every client tool's definition rides on the job as
+     * ``client_tools`` either way (see {@link setTools}). A thread already bound
+     * to an agent on the server keeps it either way.
      *
-     * Call it before the provider first sees the client, so the provider's
-     * tools menu lists what this agent allows. Held in memory only: storing it
+     * Call it before the provider first sees the client. Held in memory only: storing it
      * per tab let it leak into other screens' clients (see SESSION_KEY).
      */
     setAgentId(id: string | null) {
@@ -666,6 +597,10 @@ export class GatewayStreamClient implements StreamChatClient {
      *    never emits ``client_tool_call``, so its result arrives on
      *    ``tool_result`` and ``preview`` is fired with that output.
      *
+     * A ``run`` entry with a ``definition`` is sent with every job as one of
+     * its ``client_tools`` (platform ADR-024 §7); its ``defer_loading`` keeps it
+     * out of the model's context until the platform's ``tool_search`` finds it.
+     *
      * Replaces the whole map rather than merging into it, so unregistering is
      * possible.
      *
@@ -673,40 +608,12 @@ export class GatewayStreamClient implements StreamChatClient {
      * ```ts
      * client.setTools({
      *   preview_property_agent_result: { run: (input) => openPreview(input) },
-     *   generate_checklist: { preview: (checklist) => openChecklist(checklist) },
+     *   generate_structured_output: { preview: (output) => openResult(output) },
      * });
      * ```
      */
     setTools(tools: Record<string, ToolConfig>) {
         this.tools = tools;
-    }
-
-    /**
-     * Register the application's own skills — "client skills": instructions
-     * the model loads with ``load_skill`` when a conversation needs them,
-     * together with every client tool whose ``definition.skills`` names the
-     * skill's slug. See {@link ClientSkillDefinition}.
-     *
-     * Nothing here is sent with a message. A central-mode job (no agent)
-     * carries ``host_catalogue=true``, which tells the platform this browser
-     * answers *host requests* on the conversation's stream: a
-     * ``client_tool_call`` under the reserved slug ``__host_request`` asking
-     * for the catalogue (names and descriptions, for a search), some tools'
-     * definitions (for ``load_tool``), one skill (for ``load_skill``), or every
-     * definition (for a run that offers its whole tool set). This client
-     * answers each from the tools and skills registered *when the request
-     * arrives*, so what it offers follows the page; it never runs a tool to do
-     * so. See `common/hostCatalogue.ts`.
-     *
-     * Replaces the whole list, like {@link setTools}.
-     */
-    setSkills(skills: ClientSkillDefinition[]) {
-        this.skills = Array.isArray(skills) ? [...skills] : [];
-    }
-
-    /** The client skills a host request is answered from. */
-    getSkills(): ClientSkillDefinition[] {
-        return [...this.skills];
     }
 
     /** Retrieve the cached output of a completed step by its UUID. */
@@ -746,15 +653,10 @@ export class GatewayStreamClient implements StreamChatClient {
      *
      * The reader showing the conversation stops: nothing more reaches the
      * caller's ``onEvent``, no preview opens and no client tool runs, so the
-     * thread the user left cannot act on a screen that shows another. A turn
-     * sent with ``host_catalogue`` gets a *parked reader* in its place (see
-     * {@link _startParkedReader}). That reader answers the turn's host requests
-     * and nothing else, because the run cannot find or load the application's
-     * tools without those answers. A search the turn makes while the user is
-     * elsewhere would otherwise go unanswered for the platform's whole
-     * timeout, and the platform would then treat the app's catalogue as
-     * unavailable for the rest of the job. Everything else waits for the
-     * replay when the user comes back, as before.
+     * thread the user left cannot act on a screen that shows another. A client
+     * tool call the turn makes meanwhile waits for the replay when the user
+     * comes back. (Until 5.0 a turn kept a second, parked reader to answer the
+     * platform's host requests; the platform no longer sends them, ADR-024.)
      *
      * A conversation already parked, or one restored after a reload and never
      * opened, has no reader showing it and is left as it is.
@@ -762,68 +664,13 @@ export class GatewayStreamClient implements StreamChatClient {
     parkStream(conversationId: string): void {
         const session = this.sessions.get(conversationId);
         if (!session || !session.abort) return;
-        // Already aborted only when a resumed reader stalled: its stream had
-        // nothing in it, so a parked reader would only wait on a dead stream.
-        const wasReading = !session.abort.signal.aborted;
         session.abort.abort();
         session.abort = null;
         session.generation += 1;
-        // Held host requests keep their own clocks: answering one is pure and
-        // the run is waiting on it. Held client calls are dropped; the replay
-        // asks them again when the user comes back.
+        // Held client calls are dropped; the replay asks them again when the
+        // user comes back.
         this._cancelReplayFlush(session);
-        if (wasReading) this._startParkedReader(session);
         this.persistSession();
-    }
-
-    /**
-     * Keep answering a parked turn's host requests (see {@link parkStream}).
-     *
-     * A second connection rather than the first one kept open: the caller of
-     * the send or resume that opened the first is told ``'aborted'`` at once,
-     * as before, and so stops acting on a conversation it no longer shows.
-     *
-     * It reads on from the cursor where the foreground reader stopped, so it
-     * sees only frames nobody has handled yet. Without a cursor it reads the
-     * turn from the token's boundary. It reads with replay semantics either
-     * way, because a resumed foreground reader may have been parked mid-replay:
-     * frames from another turn's jobs are dropped, and a host request is held
-     * for up to a second in case its answer is already in the stream (see
-     * {@link _holdHostRequest}). It forwards nothing to ``onEvent``, runs no
-     * previews and no client tools. It stops at the turn's terminal frame,
-     * when the token's lifetime is up, or when the conversation is opened
-     * again. It never closes the session: coming back replays the turn from
-     * the credential exactly as before, the ending included.
-     */
-    private _startParkedReader(session: StreamSession): void {
-        if (!session.hostCatalogue || session.parkedReader || this._tokenExpired(session)) return;
-
-        const parked = [...this.sessions.values()].filter(other => other !== session && other.parkedReader);
-        if (parked.length >= MAX_PARKED_READERS) {
-            const oldest = parked.reduce((a, b) => (a.parkedOrder <= b.parkedOrder ? a : b));
-            this._stopParkedReader(oldest);
-        }
-
-        const controller = new AbortController();
-        session.parkedReader = controller;
-        this.parkedReaderCount += 1;
-        session.parkedOrder = this.parkedReaderCount;
-        const ignore = () => {};
-        void this._runStream(session, ignore, ignore, { isResume: true, parked: true })
-            .catch(err => console.error('[GatewayStreamClient] parked reader failed', err))
-            .finally(() => {
-                // Aborted however the reader ended, so a reader that stopped
-                // on its own (the token's lifetime) does not leave its
-                // connection open.
-                controller.abort();
-                if (session.parkedReader === controller) session.parkedReader = null;
-            });
-    }
-
-    /** Stop a session's parked reader, if it has one. */
-    private _stopParkedReader(session: StreamSession): void {
-        session.parkedReader?.abort();
-        session.parkedReader = null;
     }
 
     /** Whether the session's stream token has outlived its TTL. */
@@ -831,7 +678,7 @@ export class GatewayStreamClient implements StreamChatClient {
         return Date.now() - session.openedAtMs >= STREAM_TOKEN_TTL_MS;
     }
 
-    /** Stop the quiet-period clock, so a parked reader fires nothing later. */
+    /** Stop the quiet-period clock, so a parked session fires nothing later. */
     private _cancelReplayFlush(session: StreamSession): void {
         if (session.replayFlushTimer !== null) {
             clearTimeout(session.replayFlushTimer);
@@ -840,21 +687,9 @@ export class GatewayStreamClient implements StreamChatClient {
         session.deferredClientCalls.clear();
     }
 
-    /**
-     * Stop every held host request's clock. Only for a session that is ending
-     * or being replaced: a replacement's own replay re-holds what is still
-     * outstanding.
-     */
-    private _releaseHostRequests(session: StreamSession): void {
-        for (const timer of session.heldHostRequests.values()) clearTimeout(timer);
-        session.heldHostRequests.clear();
-    }
-
     /** Everything that would act on a session that is ending or being replaced. */
     private _retireSession(session: StreamSession): void {
-        this._stopParkedReader(session);
         this._cancelReplayFlush(session);
-        this._releaseHostRequests(session);
     }
 
     /**
@@ -900,14 +735,13 @@ export class GatewayStreamClient implements StreamChatClient {
         conversationId: string,
         jobId: string,
         streamUrl: string,
-        hostCatalogue: boolean,
     ): StreamSession {
         const existing = this.sessions.get(conversationId);
         if (existing) {
             existing.abort?.abort();
-            // Retire its clocks and its parked reader too, or a held client
-            // tool call or host request from the session being replaced would
-            // fire a second later against the old session's job — outside the
+            // Retire its clocks too, or a held client tool call from the
+            // session being replaced would fire a second later against the old
+            // session's job — outside the
             // new session's bookkeeping. The settled set carries over below,
             // so the new reader re-decides the same call on its own replay.
             this._retireSession(existing);
@@ -934,10 +768,6 @@ export class GatewayStreamClient implements StreamChatClient {
             settledStepUuids: existing?.settledStepUuids ?? new Set(),
             deferredClientCalls: new Map(),
             replayFlushTimer: null,
-            heldHostRequests: new Map(),
-            hostCatalogue,
-            parkedReader: null,
-            parkedOrder: 0,
         };
         this.sessions.set(conversationId, session);
         this.persistSession();
@@ -992,12 +822,8 @@ export class GatewayStreamClient implements StreamChatClient {
         }
 
         // Through _openSession so a second resume for the same conversation
-        // retires the first rather than running two readers over one turn —
-        // the parked reader included: from here this reader answers the
-        // turn's host requests, from its own replay.
-        const session = this._openSession(
-            conversationId, stored.jobId, stored.streamUrl, stored.hostCatalogue
-        );
+        // retires the first rather than running two readers over one turn.
+        const session = this._openSession(conversationId, stored.jobId, stored.streamUrl);
         // _openSession stamps a fresh mint time; the credential is the original
         // one, so its age must be preserved or the TTL check would never expire.
         session.openedAtMs = stored.openedAtMs;
@@ -1081,7 +907,8 @@ export class GatewayStreamClient implements StreamChatClient {
         onEvent: (event: StreamEvent) => void,
         onComplete: () => void,
         onError: (error: Error) => void,
-        fileIds?: string[]
+        fileIds?: string[],
+        options?: SendMessageOptions
     ): Promise<void> {
         // Read once, up front, and use this local everywhere below.
         //
@@ -1112,39 +939,17 @@ export class GatewayStreamClient implements StreamChatClient {
             body.append('enabled_tool_ids', toolId);
         }
 
-        // The application's own tools reach the platform one of two ways, and
-        // the agent binding decides which (platform ADR-018, "Host catalogue
-        // and conversation-scoped loads"):
-        //
-        //  - Agent-bound: every registered tool that carries an inline
-        //    ``definition`` rides on the job as ``client_tools`` (the slug is
-        //    the tool name; a tool without a definition is backend-registered
-        //    and needs nothing here). An agent's run offers its whole tool set
-        //    and has no meta-tools to load anything with, so it needs them all
-        //    up front.
-        //  - Central mode: no definition is sent. ``host_catalogue`` says this
-        //    browser answers host requests instead, so the meta-tools search
-        //    and load the application's tools and skills on demand — a turn
-        //    pays only for what it loads, and what it loads stays loaded for
-        //    the conversation. A thread an agent already owns on the server
-        //    runs non-centrally even without ``agent_id``; the platform covers
-        //    that by fetching every definition from this browser once, at the
-        //    run's start.
-        //
-        // Never both: ``client_tools`` on a central job would bring back the
-        // per-message cost the catalogue exists to remove.
-        //
-        // Decided once and kept on the session below: whether the turn may
-        // send host requests is what decides whether it gets a parked reader
-        // (see parkStream), and the agent may change during the POST.
-        const hostCatalogue = !this.agentId;
-        if (!hostCatalogue) {
-            const clientTools = this._buildClientTools();
-            if (clientTools.length > 0) {
-                body.append('client_tools', JSON.stringify(clientTools));
-            }
-        } else {
-            body.append('host_catalogue', 'true');
+        // The application's own tools ride on every job as ``client_tools``,
+        // with or without an agent, as the Claude API takes them (platform
+        // ADR-024 §7): the full definitions, each with its own
+        // ``defer_loading``. A deferred tool stays out of the model's context
+        // until the platform's ``tool_search`` finds it; the rest are offered
+        // from the run's first step. (Until 5.0 a central-mode job carried
+        // ``host_catalogue`` instead, and this browser answered the platform's
+        // host requests; ADR-024 removed both.)
+        const clientTools = this._buildClientTools();
+        if (clientTools.length > 0) {
+            body.append('client_tools', JSON.stringify(clientTools));
         }
 
         // What the host reports about the user and their screen, computed now
@@ -1159,6 +964,16 @@ export class GatewayStreamClient implements StreamChatClient {
         // platform reads an empty list as none too, but the field is noise.
         if (this.blockLanguages.length > 0) {
             body.append('block_languages', JSON.stringify(this.blockLanguages));
+        }
+
+        // The skill the user chose in the composer (since 5.1): the platform
+        // loads it before the model's first step and refuses one the user
+        // cannot reach with 422 SKILL_NOT_AVAILABLE (ADR-024 §7, amendment of
+        // 2026-12-17). The prompt starts with its `/name` too, which the
+        // platform strips from the skill's arguments.
+        const invokedSkill = options?.invokedSkill?.trim();
+        if (invokedSkill) {
+            body.append('invoked_skill', invokedSkill);
         }
 
         let jobResponse: Response;
@@ -1228,9 +1043,7 @@ export class GatewayStreamClient implements StreamChatClient {
         // ``jobId ?? conversationId`` only to keep the field typed: every
         // successful create response carries a uuid, and a response without one
         // has already failed above.
-        const session = this._openSession(
-            conversationId, jobId ?? conversationId, streamUrl, hostCatalogue
-        );
+        const session = this._openSession(conversationId, jobId ?? conversationId, streamUrl);
         const outcome = await this._runStream(
             session, onEvent, onError, { isResume: false }
         );
@@ -1267,20 +1080,12 @@ export class GatewayStreamClient implements StreamChatClient {
      * boundary rather than from a cursor, and a resume enforces a first-frame
      * deadline because it may be pointed at a stream that no longer has anything
      * in it.
-     *
-     * A parked reader (``opts.parked``; see {@link _startParkedReader}) runs
-     * the same loop on its own controller, with three differences. It has no
-     * first-frame deadline, since a suspended turn is legitimately silent. It
-     * stops once the token's lifetime is up rather than minting another,
-     * because past that point the conversation cannot be re-opened from this
-     * page anyway (see {@link hasLiveTurn}). And it never closes the session:
-     * the credential is for the reader that shows the conversation again.
      */
     private async _runStream(
         session: StreamSession,
         onEvent: (event: StreamEvent) => void,
         onError: (error: Error) => void,
-        opts: { isResume: boolean; parked?: boolean },
+        opts: { isResume: boolean },
     ): Promise<StreamOutcome> {
         const RECONNECT_DELAY_MS = 1000;
         const MAX_CONSECUTIVE_RETRIES = 30;
@@ -1305,9 +1110,8 @@ export class GatewayStreamClient implements StreamChatClient {
             && session.generation === generation;
 
         while (true) {
-            const abort = opts.parked ? session.parkedReader : session.abort;
+            const abort = session.abort;
             if (!abort || abort.signal.aborted || !stillOurs()) return 'aborted';
-            if (opts.parked && this._tokenExpired(session)) return 'expired';
 
             let streamResponse: Response;
             try {
@@ -1330,10 +1134,6 @@ export class GatewayStreamClient implements StreamChatClient {
             if (!stillOurs()) return 'aborted';
 
             if (streamResponse.status === 401 || streamResponse.status === 403) {
-                // A parked reader stops and leaves the credential as it is:
-                // renewing it, or closing the session, is for the reader that
-                // shows the conversation again.
-                if (opts.parked) return 'expired';
                 // The token expired. Ask the gateway for another one and try
                 // again — but only once between reads: if a *freshly minted*
                 // credential is rejected too, the problem is not its age and
@@ -1360,7 +1160,7 @@ export class GatewayStreamClient implements StreamChatClient {
             }
 
             const idBeforeRead: string | null = session.lastEventId;
-            const armStallDeadline = opts.isResume && !opts.parked && firstAttempt;
+            const armStallDeadline = opts.isResume && firstAttempt;
             firstAttempt = false;
             const outcome = await this._readStream(
                 session,
@@ -1404,7 +1204,7 @@ export class GatewayStreamClient implements StreamChatClient {
         onEvent: (event: StreamEvent) => void,
         onError: (error: Error) => void,
         abort: AbortController,
-        opts: { isResume: boolean; armStallDeadline: boolean; parked?: boolean },
+        opts: { isResume: boolean; armStallDeadline: boolean },
     ): Promise<'completed' | 'errored' | 'dropped' | 'stalled' | 'aborted'> {
         const reader = streamResponse.body?.getReader();
         if (!reader) {
@@ -1435,10 +1235,6 @@ export class GatewayStreamClient implements StreamChatClient {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) return 'dropped';
-                // Checked on every chunk, keepalive pings included, because
-                // Stream Edge checks a token only when a connection opens and
-                // an open one can outlive it.
-                if (opts.parked && this._tokenExpired(session)) return 'aborted';
 
                 buffer += decoder.decode(value, { stream: true });
                 const lines = buffer.split('\n');
@@ -1455,8 +1251,8 @@ export class GatewayStreamClient implements StreamChatClient {
                     // hand, and the frame is handled before the next read.
                     // Stream Edge writes ``id:`` first and a chunk can end
                     // between the two lines. Moving the cursor on the ``id:``
-                    // alone would make a reconnect, or a parked reader taking
-                    // over from here, start after a frame nobody handled.
+                    // alone would make a reconnect start after a frame nobody
+                    // handled.
                     if (pendingEventId !== null) {
                         session.lastEventId = pendingEventId;
                         pendingEventId = null;
@@ -1510,9 +1306,7 @@ export class GatewayStreamClient implements StreamChatClient {
                     // decides to close from the frame alone, without regard to
                     // which job it came from, so a foreign ``end`` would cut this
                     // replay off mid-turn. The live path is left unfiltered: it
-                    // starts at the tail, where the hazard does not arise. A
-                    // parked reader always reads as a resume (see
-                    // _startParkedReader), and also answers only this turn.
+                    // starts at the tail, where the hazard does not arise.
                     if (
                         opts.isResume
                         && event.job_uuid
@@ -1534,10 +1328,6 @@ export class GatewayStreamClient implements StreamChatClient {
 
                     if (event.type === 'end') {
                         if (terminatesStream) {
-                            // A parked reader's work ends with the turn, but
-                            // the credential stays: coming back replays the
-                            // ending from it, as it did before parked readers.
-                            if (opts.parked) return 'completed';
                             // The turn is over, so there is nothing left to
                             // resume — drop the credential rather than offer to
                             // replay a finished answer.
@@ -1556,9 +1346,6 @@ export class GatewayStreamClient implements StreamChatClient {
                             console.warn('[GatewayStreamClient] sub-agent job failed', event.job_uuid);
                             continue;
                         }
-                        // As for ``end`` above: the failure is reported by the
-                        // replay when the user comes back.
-                        if (opts.parked) return 'errored';
                         this._closeSession(session);
                         // The platform's reason as it gave it; without one, the label.
                         onError(payload.error_message
@@ -1576,13 +1363,6 @@ export class GatewayStreamClient implements StreamChatClient {
                         const stepUuid = String(payload.step_uuid);
                         session.settledStepUuids.add(stepUuid);
                         session.deferredClientCalls.delete(stepUuid);
-                        // A meta-tool's host request shares its step: the
-                        // meta-tool's result means it was answered.
-                        const heldHostRequest = session.heldHostRequests.get(stepUuid);
-                        if (heldHostRequest !== undefined) {
-                            clearTimeout(heldHostRequest);
-                            session.heldHostRequests.delete(stepUuid);
-                        }
                         if (payload.tool_output !== undefined && payload.tool_output !== null) {
                             this.stepOutputs.set(stepUuid, parseToolOutput(payload.tool_output));
                         }
@@ -1598,10 +1378,7 @@ export class GatewayStreamClient implements StreamChatClient {
                     // Hand a server-side tool's output to its registered
                     // previewer. Nothing is acked here — the job did not
                     // suspend for this and is already running the next step.
-                    // Not from a parked reader: a preview is a side effect on
-                    // the screen, which shows another conversation. The
-                    // replay fires it when the user comes back.
-                    if (event.type === 'tool_result' && !opts.parked) {
+                    if (event.type === 'tool_result') {
                         this._handleToolResult(session, payload).catch(err =>
                             console.error('[GatewayStreamClient] result previewer failed', err)
                         );
@@ -1609,15 +1386,10 @@ export class GatewayStreamClient implements StreamChatClient {
 
                     // Any frame at all means the replay is still arriving, so the
                     // "caught up" clock restarts. Held calls fire only once it
-                    // runs out. (Held host requests have clocks of their own,
-                    // which nothing restarts — see _holdHostRequest.)
+                    // runs out.
                     if (opts.isResume && session.deferredClientCalls.size > 0) {
                         this._armReplayFlush(session);
                     }
-
-                    // A parked reader forwards nothing: whoever was listening
-                    // has moved to another conversation.
-                    if (opts.parked) continue;
 
                     const streamEvent: StreamEvent = {
                         type: event.type,
@@ -1649,13 +1421,10 @@ export class GatewayStreamClient implements StreamChatClient {
     }
 
     /**
-     * Build an agent-bound job's ``client_tools`` payload from registered
-     * client tools that carry an inline ``definition``. Shape matches the
-     * gateway contract: ``{ name, description, input_schema,
-     * requires_approval, share_with_sub_agents, defer_loading, skills }`` per
-     * tool. (A central-mode job sends none; its host requests are answered in
-     * the same shape, less the deprecated ``defer_loading`` — see
-     * `common/hostCatalogue.ts`.)
+     * Build a job's ``client_tools`` payload from registered client tools that
+     * carry an inline ``definition``. Shape matches the gateway contract
+     * (platform ADR-024 §7): ``{ name, description, input_schema,
+     * requires_approval, share_with_sub_agents, defer_loading }`` per tool.
      *
      * Entries without a ``definition`` are omitted on purpose: those are
      * backend-registered tools whose schema already lives in ``quota.tools``, and
@@ -1669,19 +1438,15 @@ export class GatewayStreamClient implements StreamChatClient {
         requires_approval: boolean;
         share_with_sub_agents: boolean;
         defer_loading: boolean;
-        skills: string[];
     }> {
         const advertised: Array<[string, ClientToolConfig]> = [];
         for (const [slug, config] of Object.entries(this.tools)) {
-            // Never the reserved host-request slug: the Gateway refuses a job
-            // whose ``client_tools`` names it (422 ``INVALID_CLIENT_TOOLS``),
-            // so one stray registration would fail every message, and this
-            // client never routes a call to it anyway. A central-mode answer
-            // leaves it out for the same reason (`common/hostCatalogue.ts`).
-            if (isHostRequestSlug(slug)) continue;
-            if (isClientTool(config) && config.definition) {
-                advertised.push([slug, config]);
+            if (!(isClientTool(config) && config.definition)) continue;
+            if (PLATFORM_RESERVED_TOOL_NAMES.has(slug)) {
+                console.warn(`[GatewayStreamClient] "${slug}" is reserved by the platform and is not sent`);
+                continue;
             }
+            advertised.push([slug, config]);
         }
         return advertised.map(([slug, config]) => ({
             name: slug,
@@ -1691,10 +1456,9 @@ export class GatewayStreamClient implements StreamChatClient {
             // so a spec read in isolation states its own gate.
             requires_approval: config.definition!.requires_approval ?? false,
             share_with_sub_agents: config.definition!.share_with_sub_agents ?? false,
-            // Deprecated and ignored by an agent's run, which offers its whole
-            // tool set; kept on the wire so a spec states what its host set.
+            // Deferred: out of the model's context until the platform's
+            // ``tool_search`` finds it (ADR-024 §6).
             defer_loading: config.definition!.defer_loading ?? false,
-            skills: config.definition!.skills ?? [],
         }));
     }
 
@@ -1761,29 +1525,20 @@ export class GatewayStreamClient implements StreamChatClient {
      * call this page has already settled is dropped outright, which is what stops
      * a reload from re-opening a questionnaire the user has filled in and posting
      * a second answer the orchestrator would drop unexplained.
-     *
-     * A host request is held on a clock of its own instead (see
-     * {@link _holdHostRequest}). A parked reader answers host requests only:
-     * any other call waits for the replay when the user comes back, and is not
-     * marked settled, so that replay still asks it.
      */
     private _onClientToolCall(
         session: StreamSession,
         event: any,
         payload: any,
-        opts: { isResume: boolean; parked?: boolean },
+        opts: { isResume: boolean },
     ): void {
         const stepUuid = payload?.step_uuid ? String(payload.step_uuid) : null;
         if (stepUuid && session.settledStepUuids.has(stepUuid)) return;
-
-        const hostRequest = isHostRequestSlug(payload?.tool_slug);
-        if (opts.parked && !hostRequest) return;
+        // A host request in the replay of a turn from before 5.0: the
+        // platform no longer waits on one, and no tool may take its slug.
+        if (isLegacyHostRequest(payload?.tool_slug)) return;
 
         if (opts.isResume && stepUuid) {
-            if (hostRequest) {
-                this._holdHostRequest(session, stepUuid, event, payload);
-                return;
-            }
             session.deferredClientCalls.set(stepUuid, { event, payload });
             this._armReplayFlush(session);
             return;
@@ -1793,43 +1548,6 @@ export class GatewayStreamClient implements StreamChatClient {
         this._handleClientToolCall(session, event, payload).catch(err =>
             console.error('[GatewayStreamClient] client tool ack failed', err)
         );
-    }
-
-    /**
-     * Answer a host request seen on a read that may be replaying, a second
-     * from now, unless its answer turns up first.
-     *
-     * Not through the replay's quiet-period clock, which held client tool
-     * calls share. That clock restarts on every frame from any job in the
-     * turn, and a resumed read keeps those semantics for the rest of its life,
-     * live frames included. A parent runs its delegated children side by side,
-     * so while one child streams its answer, another child's start-up fetch
-     * could wait past the platform's host-request timeout (15 s by default).
-     * The run would then go on without the application's tools. Holding is
-     * worth so little here because answering is pure: a duplicate answer
-     * only meets a harmless 409.
-     *
-     * The second still lets a meta-tool's result further down the same replay
-     * drop the request (see the ``tool_result`` branch of _readStream). A run's
-     * start-up fetch has no result frame to show it was answered, so after a
-     * reload it is answered again and refused with that 409.
-     */
-    private _holdHostRequest(session: StreamSession, stepUuid: string, event: any, payload: any): void {
-        // The first sighting's clock stands: a reconnect that re-delivers the
-        // frame must not push the answer back.
-        if (session.heldHostRequests.has(stepUuid)) return;
-        const timer = setTimeout(() => {
-            session.heldHostRequests.delete(stepUuid);
-            // A replaced or closed session's own reader has taken the turn
-            // over, or the turn is over.
-            if (this.sessions.get(session.conversationId) !== session) return;
-            if (session.settledStepUuids.has(stepUuid)) return;
-            session.settledStepUuids.add(stepUuid);
-            this._handleClientToolCall(session, event, payload).catch(err =>
-                console.error('[GatewayStreamClient] client tool ack failed', err)
-            );
-        }, REPLAY_SETTLE_MS);
-        session.heldHostRequests.set(stepUuid, timer);
     }
 
     /** Restart the quiet-period clock that releases held client tool calls. */
@@ -1868,15 +1586,6 @@ export class GatewayStreamClient implements StreamChatClient {
         payload: any,
     ): Promise<void> {
         const { step_uuid, tool_slug, tool_input } = payload;
-
-        // A host request is the platform asking about this application's tools
-        // and skills, not a tool call. Decided by the reserved slug alone and
-        // before the registry is read, so an application tool registered under
-        // that slug can never shadow the answer — and it never runs one.
-        if (isHostRequestSlug(tool_slug)) {
-            await this._answerHostRequest(session, event, payload);
-            return;
-        }
 
         // Default ack for side-effect-only tools that return nothing.
         let toolOutput: any = { status: 'previewed' };
@@ -1934,85 +1643,6 @@ export class GatewayStreamClient implements StreamChatClient {
             tool_output: toolOutput,
             status: 'completed',
         });
-    }
-
-    /**
-     * Answer one host request (see {@link setSkills} and
-     * `common/hostCatalogue.ts`) through the same ``tool-results`` endpoint a
-     * client tool's answer takes.
-     *
-     * Always ``status: 'completed'``: an answer this browser cannot give is
-     * ``{ error }`` in the output, which the platform reads as "the
-     * application did not answer" and continues with its own half at once,
-     * rather than waiting out its host-request timeout.
-     *
-     * An answer over the Gateway's tool-result cap is replaced with a small
-     * ``{ error }`` before it is sent ({@link HOST_ANSWER_MAX_BYTES} says why
-     * it is measured here rather than left to the Gateway's 413).
-     *
-     * Two refusals are handled here because they are expected:
-     *
-     *  - ``413``: the answer is over the cap after all (the platform's cap
-     *    shrank, say) and the browser could read the refusal. The platform
-     *    would wait out its timeout for an answer that will never come, so the
-     *    small ``{ error }`` is sent in its place.
-     *  - ``409``: the run is no longer waiting on this request. Either the
-     *    platform timed it out, or a replay after a reload re-delivered a run's
-     *    start-up fetch, which has no ``tool_result`` frame to show it was
-     *    answered. Nothing is lost, so it is not reported as a failure.
-     */
-    private async _answerHostRequest(
-        session: StreamSession,
-        event: any,
-        payload: any,
-    ): Promise<void> {
-        const { step_uuid, tool_input } = payload ?? {};
-        // The job that asked — a sub-agent's own start-up fetch names the
-        // child — for the same reason as a client tool's answer (see
-        // _handleClientToolCall).
-        const jobId: string | null = event?.job_uuid ?? session.jobId ?? null;
-        if (!jobId || !step_uuid) return;
-
-        let answer: HostRequestAnswer;
-        try {
-            answer = answerHostRequest(tool_input, this.tools, this.skills);
-        } catch (err) {
-            // Only a hostile registry gets here (a definition getter that
-            // throws, say); the platform still deserves an answer.
-            console.error('[GatewayStreamClient] answering a host request failed', err);
-            answer = { error: 'The application could not describe its tools.' };
-        }
-
-        const envelope = (toolOutput: HostRequestAnswer) => ({
-            step_uuid,
-            tool_output: toolOutput,
-            status: 'completed' as const,
-        });
-
-        // The whole body, as _postToJob will encode it: that is what the
-        // Gateway's cap counts.
-        if (!('error' in answer) && utf8ByteLength(JSON.stringify(envelope(answer))) > HOST_ANSWER_MAX_BYTES) {
-            console.warn('[GatewayStreamClient] host answer over the tool-result cap; sending an error instead', step_uuid);
-            answer = { error: HOST_ANSWER_TOO_LARGE };
-        }
-
-        const post = (toolOutput: HostRequestAnswer) =>
-            this._postToJob(jobId, 'tool-results', envelope(toolOutput));
-
-        try {
-            await post(answer);
-        } catch (err) {
-            const status = (err as { status?: number })?.status;
-            if (status === 409) {
-                console.debug('[GatewayStreamClient] host request no longer pending', step_uuid);
-                return;
-            }
-            if (status === 413 && !('error' in answer)) {
-                await post({ error: HOST_ANSWER_TOO_LARGE });
-                return;
-            }
-            throw err;
-        }
     }
 
     /**

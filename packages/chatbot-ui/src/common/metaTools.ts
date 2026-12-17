@@ -1,18 +1,29 @@
 /**
  * The platform's meta-tools, and the compact text their steps render as.
  *
- * A job sent without an agent runs the platform's central mode: the model
- * starts with these four tools only and loads what the turn needs while it
- * runs — a tool by name, or a skill (instructions, plus the tools it needs).
- * Drawn like any other tool call they read "Ran Search tools", "Ran Load
- * tools", one row per step, which says nothing a user wants to know and
- * buries the call that answered. Drawn as what they did — "Loaded skill ·
- * Audit planning", "Loaded tools · Web search" — they say which specialist and
- * which tools the answer came from, in the words of the step itself.
+ * The platform gives a run two tools of its own (platform ADR-024 §6):
+ * `tool_search`, which finds the deferred tools the turn needs, and
+ * `load_skill`, which loads a skill's instructions. Drawn like any other tool
+ * call they read "Ran Search tools", one row per step, which says nothing a
+ * user wants to know and buries the call that answered. Drawn as what they
+ * did — "Loaded skill · Audit planning", "Loaded tools · Web search" — they say
+ * which specialist and which tools the answer came from, in the words of the
+ * step itself.
  *
- * The result shapes are the Orchestrator's harness tools (ADR-018 and
- * `app/services/harness_tools.py` under `services/orchestrator` in the
+ * The result shapes are the Orchestrator's harness tools
+ * (`app/services/harness_tools.py` under `services/orchestrator` in the
  * platform repo):
+ *
+ * - `tool_search` → its input's `query` (or `select:<name>,…`); its output a
+ *   list of content blocks, one `{ type: 'tool_reference', tool_name }` per
+ *   tool found, which the model can call at once, and a text block for what
+ *   the platform says beside them. A search that found tools reads as what it
+ *   loaded; one that found none, as the search.
+ * - `load_skill` → `{ skill, args?, path? }` in, the skill's text out; the
+ *   row names the skill asked for.
+ *
+ * Before ADR-024 (platform ADR-018) the run had four, which transcripts from
+ * then still hold and which still render as below:
  *
  * - `load_tool` → `{ loaded: string[], refused: [{ name, reason }],
  *   evicted?: string[], note? }`
@@ -24,12 +35,9 @@
  * - `search_tools` / `search_skills` → a ranked list; only the call's query is
  *   shown, since the model reads the list and the user does not need to.
  *
- * Since the host catalogue these cover the application's own tools and skills
- * too, read from the browser while the step runs (`common/hostCatalogue.ts`):
- * the request rides on the meta-tool's own step, so it adds no row of its
- * own. `evicted` names what a load pushed out past the run's caps (least
- * recently used first), and `note` says when the application did not answer;
- * neither changes the row, whose details show both.
+ * `evicted` named what a load pushed out past the run's caps (least recently
+ * used first), and `note` said when the application did not answer; neither
+ * changes the row, whose details show both.
  *
  * A call that failed gets no summary: the generic row says "Failed" and its
  * details hold the reason, which a summary line would only hide. (The
@@ -43,7 +51,7 @@ import { DEFAULT_LABELS, formatLabel, formatPlural } from './labels';
 import type { ChatLabels, LabelValue } from './labels';
 import { formatList } from './i18n';
 
-export const META_TOOL_SLUGS = ['search_tools', 'load_tool', 'search_skills', 'load_skill'] as const;
+export const META_TOOL_SLUGS = ['tool_search', 'load_skill', 'search_tools', 'load_tool', 'search_skills'] as const;
 
 export type MetaToolSlug = typeof META_TOOL_SLUGS[number];
 
@@ -83,7 +91,19 @@ export interface MetaToolDescription {
 
 const META_TOOL_SET: ReadonlySet<string> = new Set(META_TOOL_SLUGS);
 
-/** Whether a step's slug is one of the platform's four meta-tools. */
+/**
+ * The slug the platform's host requests came under before ADR-024
+ * (`__host_request`): transcripts from then hold them as client tool steps,
+ * which were never drawn and are never answered. The platform sends none since.
+ */
+export const LEGACY_HOST_REQUEST_SLUG = '__host_request';
+
+/** Whether a step's slug is a host request from before ADR-024. */
+export function isLegacyHostRequest(slug: unknown): boolean {
+    return slug === LEGACY_HOST_REQUEST_SLUG;
+}
+
+/** Whether a step's slug is one of the platform's meta-tools, or one from before ADR-024. */
 export function isMetaTool(slug: string | null | undefined): slug is MetaToolSlug {
     return typeof slug === 'string' && META_TOOL_SET.has(slug);
 }
@@ -100,6 +120,13 @@ function nonEmptyString(value: unknown): string | undefined {
 
 function asRecord(value: unknown): Record<string, any> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : null;
+}
+
+/** The tools a `tool_search` result names, in order: its `tool_reference` blocks. */
+function referencedTools(output: unknown): string[] {
+    const blocks = Array.isArray(output) ? output : asRecord(output)?.content;
+    if (!Array.isArray(blocks)) return [];
+    return stringList(blocks.filter(block => asRecord(block)?.type === 'tool_reference').map(block => block.tool_name));
 }
 
 /**
@@ -128,6 +155,21 @@ export function describeMetaTool(
     const input = asRecord(args);
 
     switch (slug) {
+        case 'tool_search': {
+            const query = nonEmptyString(input?.query);
+            const searched = (): MetaToolDescription => {
+                const text = running ? labels.metaSearchingTools : labels.metaSearchedTools;
+                return query
+                    ? { text, detail: formatLabel(labels.quotedText ?? DEFAULT_LABELS.quotedText, { text: query }) }
+                    : { text };
+            };
+            if (running) return searched();
+            const found = referencedTools(parseToolOutput(result)).map(toolName);
+            return found.length > 0
+                ? { text: formatLabel(labels.metaLoadedTools, { names: formatList(found, language) }) }
+                : searched();
+        }
+
         case 'search_tools':
         case 'search_skills': {
             const tools = slug === 'search_tools';

@@ -92,6 +92,12 @@ describe('summarizeActivity', () => {
             .toBe('Ran 2 tools');
     });
 
+    it('counts a tool search as a search, not as a tool it ran', () => {
+        const steps = [call('tool_search', { toolArgs: { query: 'issues' } }), call('tool_search'), thought()];
+
+        expect(summarizeActivity(steps, DEFAULT_LABELS)).toBe('Thought once · searched 2 times');
+    });
+
     it('names sub-agents and says how many steps failed', () => {
         const agent: MessageStep = { id: 'sa', type: 'sub-agent', agentName: 'Checklist Builder', toolStatus: 'completed' };
         const steps = [agent, call('generate_checklist', { toolStatus: 'failed' }), call('load_tool')];
