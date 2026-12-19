@@ -1339,7 +1339,11 @@ const TypewriterText = ({
     blocks = true,
     breaks = false,
 }: TypewriterTextProps) => {
-    const [displayContent, setDisplayContent] = useState(shouldAnimate ? '' : content);
+    const [animatedContent, setDisplayContent] = useState(shouldAnimate ? '' : content);
+    // Text that isn't animated is shown as it is, never copied into state by the effect below: during a
+    // stream replay every delta arrives in one burst, and a copy made in an effect re-rendered each delta
+    // once more, until React refused ("Maximum update depth exceeded", 2026-12-18).
+    const displayContent = shouldAnimate && content ? animatedContent : content;
     const hasFiredCompleteRef = useRef(false);
 
     useEffect(() => {
@@ -1347,7 +1351,6 @@ const TypewriterText = ({
         hasFiredCompleteRef.current = false;
 
         if (!shouldAnimate || !content) {
-            setDisplayContent(content);
             if (!hasFiredCompleteRef.current) {
                 hasFiredCompleteRef.current = true;
                 onComplete?.();
@@ -1435,7 +1438,9 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
     // drawn and copied as they wrote it.
     const drawsBlocks = role === 'assistant';
 
-    const [displayContent, setDisplayContent] = useState('');
+    const [animatedContent, setDisplayContent] = useState('');
+    // shown as it is unless animated, as TypewriterText does (the replay's update loop)
+    const displayContent = role !== 'assistant' || !content || !shouldAnimate ? (content || '') : animatedContent;
     const [isEditing, setIsEditing] = useState(false);
     const [editText, setEditText] = useState('');
     // A user's message sent with a skill: the skill as a chip, and the text
@@ -1485,7 +1490,6 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
         hasFiredCompleteRef.current = false;
 
         if (role !== 'assistant' || !content || !shouldAnimate) {
-            setDisplayContent(content || '');
             if (!hasFiredCompleteRef.current) {
                 hasFiredCompleteRef.current = true;
                 props.onAnimationComplete?.();
