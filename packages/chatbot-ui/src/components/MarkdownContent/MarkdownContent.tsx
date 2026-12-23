@@ -3,17 +3,20 @@ import ReactMarkdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { BlockRenderer } from '../../common/chatbotConfig';
+import { formatLabel } from '../../common/labels';
 import { isFenceClosed, normalizeLineEndings, rendererFor } from '../../common/markdownBlocks';
+import { skillMentions } from '../../common/skills';
 import { useActiveConversationId, useChatFormat, useMarkdownConfig } from '../../store/hooks';
 import { MarkdownBlock } from '../MarkdownBlock/MarkdownBlock';
 
 const { createContext, useCallback, useContext, useMemo, useRef } = React;
 
-/** The little of the markdown tree {@link remarkLineBreaks} walks. */
+/** The little of the markdown tree {@link remarkLineBreaks} and {@link remarkSkillMention} walk. */
 interface MdastNode {
     type: string;
     value?: string;
     children?: MdastNode[];
+    data?: { hName: string; hProperties: Record<string, unknown> };
 }
 
 /**
@@ -36,6 +39,39 @@ function remarkLineBreaks() {
         });
     };
     return split;
+}
+
+/**
+ * Marks a skill's `/name` in a text (since 5.1): the skill a user's message
+ * ran, where they put it. Its own direction, so `dir="auto"` reads the
+ * message's from the user's words: an Arabic message that starts with a
+ * skill is still Arabic. Code is not marked, as in {@link remarkLineBreaks}.
+ */
+function remarkSkillMention({ name, title }: { name: string; title: string }) {
+    const mark = (node: MdastNode) => {
+        if (!node.children) return;
+        node.children = node.children.flatMap((child): MdastNode[] => {
+            if (child.type !== 'text' || !child.value) {
+                mark(child);
+                return [child];
+            }
+            const text = child.value;
+            const parts: MdastNode[] = [];
+            let from = 0;
+            skillMentions(text, [{ name }]).forEach(({ start, end }) => {
+                if (start > from) parts.push({ type: 'text', value: text.slice(from, start) });
+                parts.push({
+                    type: 'skillMention',
+                    data: { hName: 'span', hProperties: { className: ['cb-skill-mention'], dir: 'ltr', title } },
+                    children: [{ type: 'text', value: text.slice(start, end) }],
+                });
+                from = end;
+            });
+            if (from < text.length) parts.push({ type: 'text', value: text.slice(from) });
+            return parts;
+        });
+    };
+    return mark;
 }
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -216,6 +252,8 @@ export interface MarkdownContentProps {
      * `false`. Since 4.6.
      */
     breaks?: boolean;
+    /** Mark this skill's `/name` wherever the text has it: the skill a user's own message ran. Since 5.1. */
+    skill?: string | null;
 }
 
 /**
@@ -239,6 +277,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
     getMessageSource,
     blocks = true,
     breaks = false,
+    skill = null,
 }) => {
     const { blockRenderers: configured } = useMarkdownConfig();
     const blockRenderers = blocks ? configured : NO_RENDERERS;
@@ -257,6 +296,12 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
         }),
     }), [format]);
     const activeConversationId = useActiveConversationId();
+    const remarkPlugins = useMemo((): React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] => {
+        const plugins = breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS;
+        if (!skill) return plugins;
+        const title = formatLabel(format.labels.chosenSkill, { name: skill });
+        return [...plugins, [remarkSkillMention, { name: skill, title }]];
+    }, [breaks, skill, format]);
 
     // A stable reader of the latest content, so a block (memoised on its
     // props) is not re-rendered just because the text after it grew.
@@ -282,7 +327,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
     return (
         <BlockScope.Provider value={scope}>
             <ReactMarkdown
-                remarkPlugins={breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS}
+                remarkPlugins={remarkPlugins}
                 remarkRehypeOptions={remarkRehypeOptions}
                 components={COMPONENTS}
             >

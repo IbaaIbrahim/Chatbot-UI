@@ -112,8 +112,8 @@ export interface SendMessageOptions {
     /**
      * The skill the user chose for this message, by its `name`: sent as the
      * job's `invoked_skill`, which the platform loads before the model's first
-     * step. The text should start with `/name` too (`skillPrompt`); the
-     * composer does both.
+     * step. The text says `/name` where the user put it (the composer), or at
+     * its start (`skillPrompt`); a text that does not shows the skill as a chip.
      */
     invokedSkill?: string | null;
 }

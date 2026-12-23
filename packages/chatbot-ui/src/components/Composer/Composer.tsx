@@ -6,18 +6,13 @@ import { formatLabel, type LabelKey } from '../../common/labels';
 import { describeLabelledError } from '../../common/i18n';
 import { UsageIndicator } from '../UsageIndicator/UsageIndicator';
 import { CreditNotice } from '../CreditNotice/CreditNotice';
-import { SkillPicker, type SkillPickerEntry } from '../SkillPicker/SkillPicker';
-import { SkillChip } from '../SkillPicker/SkillChip';
+import { ComposerMenu } from '../ComposerMenu/ComposerMenu';
+import { SkillPicker } from '../SkillPicker/SkillPicker';
+import { ComposerHighlights } from './ComposerHighlights';
+import { useSkillPicker } from './useSkillPicker';
 import { useStableId } from '../../common/useStableId';
-import {
-    filterSkills,
-    groupSkills,
-    skillPrompt,
-    slashTokenAt,
-    typedSkill,
-    withoutSkillPrefix,
-    type ChatSkill,
-} from '../../common/skills';
+import { writtenDirection } from '../../common/direction';
+import type { TextEdit } from '../../common/skills';
 import {
     resolveStorageUploadUrl,
     parseUploadedFileResponse,
@@ -26,7 +21,7 @@ import {
 } from '../../common/attachmentUtils';
 import { useChatActions, useChatFormat, useChatRuntime, useChatState, useIcons } from '../../store/hooks';
 
-const { useState, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, useMemo } = React;
+const { useState, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle } = React;
 
 export interface ComposerHandle {
     focus: () => void;
@@ -110,7 +105,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const canPickSkills = useChatState(s => s.canPickSkills);
     const skills = useChatState(s => s.skills);
     const skillsStatus = useChatState(s => s.skillsStatus);
-    const canManageSkills = useChatState(s => s.canManageSkills);
+    const canSwitchMcpServers = useChatState(s => s.canSwitchMcpServers);
     const creditNoticeId = useStableId('cb-credit-notice');
     const skillPickerId = useStableId('cb-skill-picker');
     const actions = useChatActions();
@@ -131,15 +126,6 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const [multiline, setMultiline] = useState(false);
 
     const [input, setInput] = useState('');
-    // The skill chosen for the next message (since 5.1), shown as a chip; the
-    // text in the box is then its arguments.
-    const [chosenSkill, setChosenSkill] = useState<ChatSkill | null>(null);
-    // Where the caret is, for the `/` token it may be in.
-    const [caret, setCaret] = useState(0);
-    // The `/` token the user closed the picker on with Escape (or by leaving
-    // the box): it stays closed until the token changes.
-    const [dismissedToken, setDismissedToken] = useState<string | null>(null);
-    const [activeSkillIndex, setActiveSkillIndex] = useState(0);
     // A caret to restore once the text set with it has rendered.
     const pendingCaretRef = useRef<number | null>(null);
     const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
@@ -150,6 +136,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const [uploadError, setUploadError] = useState<UploadError | null>(null);
     const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const highlightsRef = useRef<HTMLDivElement>(null);
+    const slashRef = useRef<HTMLSpanElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragCounterRef = useRef(0);
 
@@ -192,6 +180,20 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     }, []);
 
     /**
+     * Lay the text behind the field exactly under the field's own: the same
+     * width, which a scrollbar takes from (at the left, right to left), and
+     * scrolled as far.
+     */
+    const alignHighlights = useCallback(() => {
+        const textarea = textareaRef.current;
+        const highlights = highlightsRef.current;
+        if (!textarea || !highlights) return;
+        highlights.style.left = `${textarea.clientLeft}px`;
+        highlights.style.right = `${textarea.offsetWidth - textarea.clientLeft - textarea.clientWidth}px`;
+        highlights.scrollTop = textarea.scrollTop;
+    }, []);
+
+    /**
      * Fit the box to its text.
      *
      * An empty box keeps its natural one-row height rather than being measured:
@@ -219,7 +221,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
             setMultiline(true);
         }
         textarea.style.height = `${Math.min(textarea.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
-    }, []);
+        alignHighlights();
+    }, [alignHighlights]);
 
     // Before paint, so a keystroke never shows a box of the previous height, and
     // again when the layout changes under the text.
@@ -245,43 +248,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const isUploading = uploadingCount > 0;
     const hasText = Boolean(input.trim());
     const hasFiles = attachedFiles.length > 0;
-    // A chosen skill is a message on its own: `/name`, with no arguments.
-    const canSend = (hasText || hasFiles || Boolean(chosenSkill)) && !disabled && !isUploading && !outOfCredits;
-
-    // --- The skill picker (since 5.1) ---
-    // Open while the caret is in a `/` token at the start of the text, no skill
-    // is chosen yet, and the user has not closed it on this token.
-    const slashToken = canPickSkills && !chosenSkill && !disabled ? slashTokenAt(input, caret) : null;
-    const slashQuery = slashToken?.query ?? null;
-    const tokenText = slashToken ? input.slice(0, slashToken.end) : null;
-    const pickerOpen = slashToken !== null && tokenText !== dismissedToken;
-
-    const skillEntries = useMemo<SkillPickerEntry[]>(() => {
-        if (!pickerOpen || slashQuery === null) return [];
-        const { mine, system } = groupSkills(filterSkills(skills, slashQuery));
-        const entries: SkillPickerEntry[] = [...mine, ...system].map(skill => ({ kind: 'skill' as const, skill }));
-        if (skillsStatus === 'failed' && skills.length === 0) entries.push({ kind: 'retry' });
-        if (canManageSkills) entries.push({ kind: 'manage' });
-        return entries;
-    }, [pickerOpen, slashQuery, skills, skillsStatus, canManageSkills]);
-    const activeIndex = Math.min(activeSkillIndex, Math.max(skillEntries.length - 1, 0));
-    const skillOptionId = useCallback((index: number) => `${skillPickerId}-option-${index}`, [skillPickerId]);
-    // Whether the arrows moved since the query changed: Enter on a query that
-    // matches no skill sends the message, unless the user moved to an action.
-    const skillNavigatedRef = useRef(false);
-
-    useEffect(() => {
-        setActiveSkillIndex(0);
-        skillNavigatedRef.current = false;
-    }, [slashQuery]);
-
-    // The skills are read again each time the picker opens: the user may have
-    // added or switched one off in the host's settings since.
-    const wasPickerOpenRef = useRef(false);
-    useEffect(() => {
-        if (pickerOpen && !wasPickerOpenRef.current) void actions.refreshSkills();
-        wasPickerOpenRef.current = pickerOpen;
-    }, [pickerOpen, actions]);
+    const canSend = (hasText || hasFiles) && !disabled && !isUploading && !outOfCredits;
 
     /** Put the caret where `pendingCaretRef` says, once the text set with it has rendered. */
     const applyPendingCaret = useCallback(() => {
@@ -291,58 +258,26 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         pendingCaretRef.current = null;
         textarea.focus();
         textarea.setSelectionRange(position, position);
-        setCaret(position);
     }, []);
 
     useLayoutEffect(() => {
         applyPendingCaret();
-    }, [input, chosenSkill, applyPendingCaret]);
+    }, [input, applyPendingCaret]);
 
-    const setTextWithCaret = useCallback((text: string, position: number) => {
-        pendingCaretRef.current = position;
+    const applyEdit = useCallback(({ text, caret }: TextEdit) => {
+        pendingCaretRef.current = caret;
         // The same text renders nothing new for the effect above to act on,
         // so the caret moves now.
         if (text === input) applyPendingCaret();
         else setInput(text);
     }, [input, applyPendingCaret]);
 
-    /** The skill becomes a chip; what was typed after its `/` token stays as its arguments. */
-    const chooseSkill = useCallback((skill: ChatSkill) => {
-        const args = slashToken ? input.slice(slashToken.end).trimStart() : input;
-        setChosenSkill(skill);
-        setDismissedToken(null);
-        setTextWithCaret(args, 0);
-    }, [slashToken, input, setTextWithCaret]);
-
-    const activateSkillEntry = useCallback((index: number) => {
-        const entry = skillEntries[index];
-        if (!entry) return;
-        if (entry.kind === 'skill') {
-            chooseSkill(entry.skill);
-        } else if (entry.kind === 'retry') {
-            void actions.refreshSkills();
-        } else {
-            setDismissedToken(tokenText);
-            actions.manageSkills();
-        }
-    }, [skillEntries, chooseSkill, actions, tokenText]);
-
-    /** The `/` button: a `/` at the start of the text, the caret after it, and the picker opens. */
-    const openSkillPicker = useCallback(() => {
-        if (chosenSkill) return;
-        setDismissedToken(null);
-        if (input.startsWith('/')) {
-            const space = input.search(/\s/);
-            setTextWithCaret(input, space === -1 ? input.length : space);
-            return;
-        }
-        setTextWithCaret(input ? `/ ${input}` : '/', 1);
-    }, [chosenSkill, input, setTextWithCaret]);
-
-    const removeChosenSkill = useCallback(() => {
-        setChosenSkill(null);
-        textareaRef.current?.focus();
-    }, []);
+    // The `/` typed anywhere in the text, its menu, and the skill the message
+    // runs (since 5.1): the text itself says which, as `/name`.
+    const skillPicker = useSkillPicker({ text: input, enabled: canPickSkills && !disabled, applyEdit });
+    const pickerOpen = skillPicker.token !== null;
+    const skillOptionId = (index: number) => `${skillPickerId}-option-${index}`;
+    const openSkillPicker = () => skillPicker.openAt(textareaRef.current?.selectionEnd ?? input.length);
 
     const uploadFile = useCallback(async (picked: File): Promise<AttachedFile | null> => {
         const type = uploadableType(picked);
@@ -451,18 +386,13 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
 
     const handleSend = () => {
         if (!canSend) return;
-        // A chosen skill, or a typed `/name` that names one of the user's
-        // skills: sent as `invoked_skill`, with the text starting `/name`.
-        // A typed `/name` that names none goes as it is.
-        const typed = !chosenSkill && canPickSkills ? typedSkill(input.trim(), skills) : null;
-        const skill = chosenSkill ?? typed;
-        const textToSend = skill
-            ? skillPrompt(skill.name, chosenSkill ? input : withoutSkillPrefix(input.trim(), skill.name))
-            : input.trim();
+        // As written: a chosen skill is the `/name` in the text, and goes
+        // beside it as `invoked_skill`. A `/name` that names none is text.
+        const textToSend = input.trim();
+        const skill = skillPicker.invokedSkill;
         const filesToSend = attachedFiles.length > 0 ? [...attachedFiles] : undefined;
         setInput('');
-        setChosenSkill(null);
-        setDismissedToken(null);
+        skillPicker.reset();
         setAttachedFiles([]);
         setUploadError(null);
 
@@ -473,43 +403,8 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         void actions.sendMessage(textToSend, filesToSend, skill ? { invokedSkill: skill.name } : undefined);
     };
 
-    /** The picker's keys, while it is open; whether the key was the picker's. */
-    const handlePickerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-        if (!pickerOpen || e.nativeEvent.isComposing) return false;
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            if (skillEntries.length === 0) return false;
-            e.preventDefault();
-            const step = e.key === 'ArrowDown' ? 1 : -1;
-            skillNavigatedRef.current = true;
-            setActiveSkillIndex((activeIndex + step + skillEntries.length) % skillEntries.length);
-            return true;
-        }
-        if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
-            const offersSkill = skillEntries.some(entry => entry.kind === 'skill');
-            if (skillEntries.length === 0 || (!offersSkill && !skillNavigatedRef.current)) return false;
-            e.preventDefault();
-            activateSkillEntry(activeIndex);
-            return true;
-        }
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            setDismissedToken(tokenText);
-            return true;
-        }
-        return false;
-    };
-
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (handlePickerKey(e)) return;
-        // Backspace at the very start takes the chosen skill off, as it would
-        // delete a character before the text.
-        if (chosenSkill && e.key === 'Backspace'
-            && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
-            e.preventDefault();
-            setChosenSkill(null);
-            return;
-        }
+        if (skillPicker.onKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
@@ -566,6 +461,12 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const showMic = composerConfig.mic && Boolean(composerConfig.onVoiceInput);
     const showFooter = composerConfig.disclaimer || composerConfig.usage;
     const hasNotices = hasFiles || isUploading || Boolean(uploadError);
+    // Its own direction, from the words typed: an English question in a
+    // right-to-left page starts at the left. With none yet it is the chat's —
+    // the placeholder's too.
+    const direction = writtenDirection(input);
+    const chooseFiles = () => fileInputRef.current?.click();
+    const cannotAttach = disabled || isUploading || !storageApiUrl;
 
     const composerClasses = [
         'cb-composer',
@@ -599,19 +500,6 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
             <CreditNotice id={creditNoticeId} />
 
             <div className="cb-composer-input-wrapper">
-                {pickerOpen && slashToken && (
-                    <SkillPicker
-                        id={skillPickerId}
-                        entries={skillEntries}
-                        activeIndex={activeIndex}
-                        query={slashToken.query}
-                        status={skillsStatus}
-                        hasSkills={skills.length > 0}
-                        optionId={skillOptionId}
-                        onActivate={activateSkillEntry}
-                        onHover={setActiveSkillIndex}
-                    />
-                )}
                 <div className="cb-composer-upper">
                     {hasNotices && (
                         <div className="cb-composer-notices">
@@ -667,79 +555,78 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                         </div>
                     )}
 
-                    {chosenSkill && (
-                        <div className="cb-composer-skill">
-                            <SkillChip name={chosenSkill.name} onRemove={removeChosenSkill} />
-                        </div>
-                    )}
-
-                    <textarea
-                        ref={textareaRef}
-                        className="cb-composer-textarea"
-                        // Its own direction, from what is typed: an English
-                        // question in a right-to-left page starts at the left.
-                        // Empty, it is the chat's — the placeholder's too.
-                        dir="auto"
-                        value={input}
-                        onChange={(e) => {
-                            setInput(e.target.value);
-                            setCaret(e.target.selectionStart ?? e.target.value.length);
-                        }}
-                        onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
-                        onKeyDown={handleKeyDown}
-                        // Leaving the box closes the picker; a press on one
-                        // of its rows does not leave it.
-                        onBlur={() => {
-                            if (pickerOpen) setDismissedToken(tokenText);
-                        }}
-                        placeholder={placeholder}
-                        aria-label={placeholder}
-                        // The picker's list and its active row, while it is
-                        // open: focus stays here, as in a combobox.
-                        aria-autocomplete={canPickSkills ? 'list' : undefined}
-                        aria-controls={pickerOpen ? skillPickerId : undefined}
-                        aria-activedescendant={pickerOpen && skillEntries.length > 0 ? skillOptionId(activeIndex) : undefined}
-                        disabled={disabled}
-                        rows={1}
-                    />
+                    <div className="cb-composer-text">
+                        <ComposerHighlights
+                            ref={highlightsRef}
+                            text={input}
+                            mentions={skillPicker.marks}
+                            token={skillPicker.token}
+                            tokenRef={slashRef}
+                            hint={labels.typeToFilter}
+                            dir={direction}
+                        />
+                        <textarea
+                            ref={textareaRef}
+                            className="cb-composer-textarea"
+                            dir={direction}
+                            value={input}
+                            onChange={(e) => {
+                                setInput(e.target.value);
+                                skillPicker.onType(e.target.value, e.target.selectionEnd);
+                            }}
+                            onSelect={(e) => skillPicker.onCaret(e.currentTarget.selectionEnd)}
+                            onScroll={alignHighlights}
+                            onKeyDown={handleKeyDown}
+                            // Leaving the box closes the picker; a press on one
+                            // of its rows does not leave it.
+                            onBlur={skillPicker.close}
+                            placeholder={placeholder}
+                            aria-label={placeholder}
+                            // The picker's list and its active row, while it is
+                            // open: focus stays here, as in a combobox.
+                            aria-autocomplete={canPickSkills ? 'list' : undefined}
+                            aria-controls={pickerOpen ? skillPickerId : undefined}
+                            aria-activedescendant={pickerOpen && skillPicker.entries.length > 0
+                                ? skillOptionId(skillPicker.activeIndex)
+                                : undefined}
+                            disabled={disabled}
+                            rows={1}
+                        />
+                    </div>
 
                     <div className="cb-composer-actions">
                         <div className="cb-actions-left">
                             {composerConfig.attachments && (
-                                <>
-                                    <input
-                                        ref={fileInputRef}
-                                        type="file"
-                                        multiple
-                                        onChange={(e) => e.target.files && handleFileSelect(e.target.files)}
-                                        accept={UPLOAD_ACCEPT}
-                                        style={{ display: 'none' }}
-                                        disabled={disabled || isUploading}
-                                    />
-                                    <button
-                                        type="button"
-                                        className="cb-action-btn cb-plus-btn"
-                                        onClick={() => fileInputRef.current?.click()}
-                                        disabled={disabled || isUploading || !storageApiUrl}
-                                        title={storageApiUrl ? labels.addAttachment : labels.attachmentsUnavailable}
-                                        aria-label={labels.addAttachment}
-                                    >
-                                        {icons.attach}
-                                    </button>
-                                </>
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    multiple
+                                    onChange={(e) => e.target.files && handleFileSelect(e.target.files)}
+                                    accept={UPLOAD_ACCEPT}
+                                    style={{ display: 'none' }}
+                                    disabled={disabled || isUploading}
+                                />
                             )}
-                            {canPickSkills && (
+                            {canPickSkills || canSwitchMcpServers ? (
+                                <ComposerMenu
+                                    disabled={disabled}
+                                    files={composerConfig.attachments ? {
+                                        onAdd: chooseFiles,
+                                        disabled: cannotAttach,
+                                        title: storageApiUrl ? undefined : labels.attachmentsUnavailable,
+                                    } : null}
+                                    onOpenSkills={canPickSkills ? openSkillPicker : null}
+                                />
+                            ) : composerConfig.attachments && (
                                 <button
                                     type="button"
-                                    className={`cb-action-btn cb-skills-btn${pickerOpen ? ' active-state' : ''}`}
-                                    onClick={openSkillPicker}
-                                    disabled={disabled || Boolean(chosenSkill)}
-                                    title={labels.skillPicker}
-                                    aria-label={labels.skillPicker}
-                                    aria-expanded={pickerOpen}
-                                    aria-controls={pickerOpen ? skillPickerId : undefined}
+                                    className="cb-action-btn cb-plus-btn"
+                                    onClick={chooseFiles}
+                                    disabled={cannotAttach}
+                                    title={storageApiUrl ? labels.addAttachment : labels.attachmentsUnavailable}
+                                    aria-label={labels.addAttachment}
                                 >
-                                    {icons.skills}
+                                    {icons.attach}
                                 </button>
                             )}
                         </div>
@@ -784,6 +671,20 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                         </div>
                     </div>
                 </div>
+                {skillPicker.token && (
+                    <SkillPicker
+                        id={skillPickerId}
+                        anchorRef={slashRef}
+                        entries={skillPicker.entries}
+                        activeIndex={skillPicker.activeIndex}
+                        query={skillPicker.token.query}
+                        status={skillsStatus}
+                        hasSkills={skills.length > 0}
+                        optionId={skillOptionId}
+                        onActivate={skillPicker.activate}
+                        onHover={skillPicker.setActiveIndex}
+                    />
+                )}
             </div>
 
             {showFooter && (

@@ -32,6 +32,8 @@ export type {
     StandingContextService,
     SkillsAdapter,
     SkillsStatus,
+    McpServersAdapter,
+    McpServersStatus,
 } from './store/types';
 
 // --- Skills: the composer's `/` picker (5.1) --------------------------------
@@ -40,16 +42,21 @@ export {
     groupSkills,
     filterSkills,
     slashTokenAt,
-    typedSkill,
+    insertSlash,
+    insertSkill,
+    skillMentions,
+    skillToInvoke,
     skillPrompt,
-    withoutSkillPrefix,
     invokedSkillOf,
 } from './common/skills';
-export type { ChatSkill, SkillGroups, SlashToken } from './common/skills';
+export type { ChatSkill, SkillGroups, SkillMention, SlashToken, TextEdit } from './common/skills';
 export { SkillPicker } from './components/SkillPicker/SkillPicker';
 export type { SkillPickerProps, SkillPickerEntry } from './components/SkillPicker/SkillPicker';
 export { SkillChip } from './components/SkillPicker/SkillChip';
 export type { SkillChipProps } from './components/SkillPicker/SkillChip';
+
+// --- MCP servers: the composer's `+` menu (5.1) -----------------------------
+export type { ChatMcpServer } from './common/mcpServers';
 
 // --- Configuration: words, icons, which controls exist, welcome content ----
 export * from './common/chatbotConfig';

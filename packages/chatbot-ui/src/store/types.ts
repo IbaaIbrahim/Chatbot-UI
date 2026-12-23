@@ -14,6 +14,7 @@ import type {
 import type { StorageClient } from '../api/StorageClient';
 import type { ChatbotConfig, ResolvedChatbotConfig } from '../common/chatbotConfig';
 import type { ChatSkill } from '../common/skills';
+import type { ChatMcpServer } from '../common/mcpServers';
 import type { CreditAlert } from '../common/creditAlert';
 import type { ToolConfig } from '../common/toolConfig';
 import type { TurnUsageSummary } from '../common/usageSummary';
@@ -154,10 +155,25 @@ export interface ChatSnapshot {
     skillsStatus: SkillsStatus;
     /** The adapter has `onManage`, so the picker offers "Manage skills". */
     canManageSkills: boolean;
+
+    // --- MCP servers (since 5.1) ---
+    /** The provider has an `mcpServers` adapter, so the composer's `+` menu lists them. */
+    canSwitchMcpServers: boolean;
+    /** The MCP servers that reach the user, each with their switch. Empty before the first read. */
+    mcpServers: ChatMcpServer[];
+    /** Where the last read of the servers stands. */
+    mcpServersStatus: McpServersStatus;
+    /** The adapter has `onManage`, so the list offers "Manage connections". */
+    canManageMcpServers: boolean;
 }
 
-/** `idle` before the first read; `failed` keeps the skills last read, if any. */
-export type SkillsStatus = 'idle' | 'loading' | 'ready' | 'failed';
+/**
+ * Where a list the host's adapter reads stands: `idle` before the first read;
+ * `failed` keeps what was last read, if anything.
+ */
+export type HostListStatus = 'idle' | 'loading' | 'ready' | 'failed';
+export type SkillsStatus = HostListStatus;
+export type McpServersStatus = HostListStatus;
 
 /**
  * Lists the skills the composer's `/` picker offers (the provider's `skills`
@@ -172,6 +188,23 @@ export interface SkillsAdapter {
      */
     list: () => Promise<ChatSkill[]>;
     /** Opens the host's own skills settings; the picker's "Manage skills" calls it. */
+    onManage?: () => void;
+}
+
+/**
+ * Lists the user's MCP servers and switches them (the provider's `mcpServers`
+ * prop, since 5.1), through the host's own backend as `SkillsAdapter` does.
+ */
+export interface McpServersAdapter {
+    /** The MCP servers that reach the user. Read each time the `+` menu opens. */
+    list: () => Promise<ChatMcpServer[]>;
+    /**
+     * Switches one off or back on for the user, from their next message on.
+     * The switch moves at once and goes back when this rejects; the host says
+     * why, as the chat does not know.
+     */
+    setEnabled: (uuid: string, enabled: boolean) => Promise<void>;
+    /** Opens the host's own settings for them; "Manage connections" calls it. */
     onManage?: () => void;
 }
 
@@ -284,6 +317,13 @@ export interface ChatActions {
     refreshSkills: () => Promise<void>;
     /** Calls the `skills` adapter's `onManage`; nothing without one. Since 5.1. */
     manageSkills: () => void;
+
+    /** Reads the MCP servers again through the `mcpServers` adapter; resolves once the read settled. Since 5.1. */
+    refreshMcpServers: () => Promise<void>;
+    /** Switches one of the user's MCP servers; resolves once it settled, kept or put back. Since 5.1. */
+    setMcpServerEnabled: (uuid: string, enabled: boolean) => Promise<void>;
+    /** Calls the `mcpServers` adapter's `onManage`; nothing without one. Since 5.1. */
+    manageMcpServers: () => void;
 }
 
 type NoPayload = Record<string, never>;

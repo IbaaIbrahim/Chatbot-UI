@@ -313,8 +313,8 @@
     margin-bottom: 6px;
 }
 
-/* The skill a user's message was sent with (5.1), at the end like the
- * message itself. */
+/* The skill a user's message was sent with and does not name (5.1), at the end
+ * like the message itself. */
 .cb-message-skill {
     display: flex;
     justify-content: flex-end;
