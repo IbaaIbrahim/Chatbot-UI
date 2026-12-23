@@ -70,8 +70,12 @@ export interface ChatIcons {
     /** The sidebar's "Artifacts" entry. */
     artifacts: React.ReactNode;
     download: React.ReactNode;
-    /** A rich block's "Expand". */
+    /** "Expand", on a rich block and a table. */
     expand: React.ReactNode;
+    /** A table's "Maximize width". Since 5.1. */
+    maximizeWidth: React.ReactNode;
+    /** A table's "Restore width". Since 5.1. */
+    restoreWidth: React.ReactNode;
     /** "Open conversation", on an artifact. */
     openConversation: React.ReactNode;
     /**
@@ -382,6 +386,21 @@ export const DEFAULT_ICONS: ChatIcons = {
             <polyline points="9 21 3 21 3 15" />
             <line x1="21" y1="3" x2="14" y2="10" />
             <line x1="3" y1="21" x2="10" y2="14" />
+        </svg>
+    ),
+    maximizeWidth: (
+        <svg width="15" height="15" viewBox="0 0 24 24" {...stroke}>
+            <polyline points="6 8 2 12 6 16" />
+            <polyline points="18 8 22 12 18 16" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+        </svg>
+    ),
+    restoreWidth: (
+        <svg width="15" height="15" viewBox="0 0 24 24" {...stroke}>
+            <polyline points="5 8 9 12 5 16" />
+            <polyline points="19 8 15 12 19 16" />
+            <line x1="1" y1="12" x2="9" y2="12" />
+            <line x1="15" y1="12" x2="23" y2="12" />
         </svg>
     ),
     openConversation: (

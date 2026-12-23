@@ -4,6 +4,7 @@ import { useStableId } from '../../common/useStableId';
 import { useChatActions, useChatFormat, useChatState, useIcons } from '../../store/hooks';
 import { useChatPresentation } from '../ChatContainer/presentation';
 import './WelcomeScreen.css';
+import { estimateDirection } from '../../common/direction';
 
 export interface WelcomeScreenProps {
     /** The composer, centred under the greeting in fullscreen. */
@@ -321,7 +322,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
             {/* Its own direction (2026-10-18): an English greeting in a
                 right-to-left page reads "What would you like to do?", its
                 question mark at the end, not before it. */}
-            <h2 className="cb-welcome-title cb-bidi" dir="auto">{greetingTitle}</h2>
+            <h2 className="cb-welcome-title cb-bidi" dir={estimateDirection(greetingTitle)}>{greetingTitle}</h2>
 
             {/* Privacy / Context Badges */}
             {privacyBadges.length > 0 && (
@@ -329,7 +330,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
                     {privacyBadges.map((badge, idx) => (
                         <div key={idx} className="cb-welcome-privacy-badge">
                             <span className="cb-privacy-icon">{renderBadgeIcon(badge.icon)}</span>
-                            <span className="cb-privacy-text cb-bidi" dir="auto">{badge.text}</span>
+                            <span className="cb-privacy-text cb-bidi" dir={estimateDirection(badge.text)}>{badge.text}</span>
                         </div>
                     ))}
                 </div>
@@ -354,7 +355,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
                             <div className={`cb-suggestion-icon-badge cb-icon-${typeof item.icon === 'string' ? item.icon : isCustomIcon(item.icon) ? 'custom' : 'pin'}`}>
                                 {renderSuggestionIcon(item.icon)}
                             </div>
-                            <span className="cb-suggestion-text cb-bidi" dir="auto">{item.text}</span>
+                            <span className="cb-suggestion-text cb-bidi" dir={estimateDirection(item.text)}>{item.text}</span>
                         </button>
                     ))}
                 </div>
@@ -377,7 +378,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
                                         aria-controls={isOpen ? promptListId : undefined}
                                     >
                                         {renderQuickActionIcon(action.icon)}
-                                        <span className="cb-bidi" dir="auto">{action.label}</span>
+                                        <span className="cb-bidi" dir={estimateDirection(action.label)}>{action.label}</span>
                                     </button>
                                 );
                             })}
@@ -394,7 +395,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
                                     className="cb-welcome-prompt-row"
                                     onClick={() => chooseCategoryPrompt(item)}
                                 >
-                                    <span className="cb-welcome-prompt-text cb-bidi" dir="auto">{item.label}</span>
+                                    <span className="cb-welcome-prompt-text cb-bidi" dir={estimateDirection(item.label)}>{item.label}</span>
                                     <span className="cb-welcome-prompt-chevron" aria-hidden="true">{icons.promptRow}</span>
                                 </button>
                             ))}
@@ -418,11 +419,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ composer, icon }) 
                                                 {renderFeatureCardIcon(card.icon)}
                                             </div>
                                             {card.badge && (
-                                                <span className="cb-feature-card-badge cb-bidi" dir="auto">{card.badge}</span>
+                                                <span className="cb-feature-card-badge cb-bidi" dir={estimateDirection(card.badge)}>{card.badge}</span>
                                             )}
                                         </div>
-                                        <h3 className="cb-feature-card-title cb-bidi" dir="auto">{card.title}</h3>
-                                        <p className="cb-feature-card-desc cb-bidi" dir="auto">{card.description}</p>
+                                        <h3 className="cb-feature-card-title cb-bidi" dir={estimateDirection(card.title)}>{card.title}</h3>
+                                        <p className="cb-feature-card-desc cb-bidi" dir={estimateDirection(card.description)}>{card.description}</p>
                                     </div>
                                 </button>
                             ))}

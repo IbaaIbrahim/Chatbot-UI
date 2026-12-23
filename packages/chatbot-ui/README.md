@@ -802,6 +802,8 @@ see [Meta-tool steps](#meta-tool-steps)); the activity section
 [The activity section](#the-activity-section));
 rich blocks (`blockPreparing`, `blockFailed`, `blockShowSource`, `blockExpand`,
 `blockMore`, `blockCopySource`, `blockClose` — see [Rich blocks](#rich-blocks-charts-tables-and-cards-in-an-answer));
+a table (`table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`, and the
+blocks' `blockExpand`, `blockMore` and `blockClose` — see [Tables](#tables-in-an-answer));
 attachment viewer (`close`, `closeAttachment`, `attachmentLoadFailed`,
 `attachmentLoadFailedStatus`, `attachmentNoAuth`, `pdfLoadFailed`, `downloadFile`,
 `downloadFailed`, `previewTruncated`¹); conversation files and artifacts (`conversationFiles`,
@@ -881,7 +883,7 @@ theme.
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
 `addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
-or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -998,18 +1000,38 @@ which are portals) from `language`, so screen readers pronounce it in that
 language; without one the chat inherits the page's `lang`. The **layout's**
 direction stays the page's (`dir` on `<html>` or an ancestor — see [Side and
 right-to-left pages](#side-and-right-to-left-pages)): a language is not a
-layout. Text whose direction can differ from the page's is `dir="auto"` — its
-own first strong letter decides — so an English sentence in a right-to-left chat
-reads "What would you like to do?", not "?What would you like to do": the
-greeting, privacy badges, suggestions, quick actions and their prompts, feature
-cards, conversation titles, file names, attachment chips, a sub-agent's name,
-errors and notices, the activity header, the questionnaire's question and
-options, approval cards, and in an answer every paragraph, list item, heading,
-quote and table cell (code stays left-to-right). The composer, the edit box and
-the search fields are `dir="auto"` too: empty, they — and their placeholders —
-take the chat's direction. Chrome text of that kind keeps the chat's alignment
-(`.cb-bidi`: `text-align: match-parent`); an answer's blocks align to their own
-start.
+layout. Text whose direction can differ from the page's has its own, **by its
+words, not its first letter** (5.1; `dir="auto"`, the browser's first-letter rule,
+until 2026-12-23): each word counts for the direction of its own first letter, and
+above 40% of right-to-left words the text is right-to-left. It is the estimate of
+Google's bidi libraries, `estimateDirection` here and exported for a host's own
+texts:
+
+```tsx
+import { estimateDirection } from 'iocloud-chatbot-library';
+
+estimateDirection('React هي مكتبة لبناء الواجهات.'); // 'rtl': it only opens in English
+estimateDirection('The word السلامة means safety.'); // 'ltr'
+estimateDirection('42');                              // undefined: the page's
+
+<p dir={estimateDirection(text)}>{text}</p>
+```
+
+Code, URLs and a skill's `/name` are not counted, being Latin in every language, and
+a text with no word of its own follows the chat. So an English sentence in a
+right-to-left chat reads "What would you like to do?", not "?What would you like to
+do", and an Arabic one that opens with an English name keeps its words in order. It
+holds for the greeting, privacy badges, suggestions, quick actions and their prompts,
+feature cards, conversation titles, errors and notices, the activity header, the
+questionnaire's question and options, approval cards, skill descriptions, the composer,
+the edit box and the search fields (empty, they and their placeholders take the
+chat's); and in a message for the whole, and for every paragraph, heading, quote,
+table and cell. **A list has one direction**, by all its items, and everything in it
+follows, so its markers stand on one side. Code stays left-to-right. A name alone — a
+file's, an agent's, a skill's, a server's — is `dir="auto"`. While an answer streams, a
+paragraph may turn once, as its first words arrive. Chrome text keeps the chat's
+alignment (`.cb-bidi`: `text-align: match-parent`); an answer's blocks align to their
+own start.
 
 **A tool's name** is worked out when its row is drawn — never stored — so it
 follows the language, live and in a reloaded conversation alike
@@ -1270,6 +1292,24 @@ streaming (pass `streaming` while the block's turn is still under way, and a
 frame, so its own Save saves it against `jobUuid` (pass the turn's). `<BlockDialog label onClose returnFocusTo?>` is the library's expanded
 overlay around it — a modal dialog over the page, as the files panel opens a
 block in.
+
+## Tables in an answer
+
+Since 5.1. Every markdown table (`MarkdownTable`, drawn by `MarkdownContent`) has two
+buttons over the end of its header, shown with the pointer on the table or the
+keyboard in them, and always on a touch screen:
+
+- **Expand** opens it at the size of the screen, in the dialog a rich block opens in:
+  its header row and first column stay in view.
+- **More actions**: **Copy as Markdown**, the table as the answer wrote it; and
+  **Maximize width**, the table past its column to the transcript's edges, until
+  "Restore width". The width is offered where there is something to gain, so not
+  outside a transcript (`.cb-scroll-view`), and is not remembered over a reload.
+
+Each column has room by its longest cell (`common/tableColumns.ts`): short texts stay
+on one line, sentences get at least a readable one, and the table scrolls sideways
+once that no longer fits. A table a host draws in its own block has none of this but
+the column rules' defaults. The buttons are not printed.
 
 ## Conversation files and artifacts
 
@@ -2234,8 +2274,24 @@ Nothing a 5.0 host does changes. New, all optional:
   `loadingSkills`, `skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`,
   `chosenSkill`, `typeToFilter`, `composerMenu`, `addFiles`, `mcpServers`,
   `searchMcpServers`, `manageMcpServers`, `loadingMcpServers`,
-  `mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`.
-  **Icons:** `skills`, `addFiles`, `mcpServers`, `submenu`, `openSettings`.
+  `mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`,
+  `table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`.
+  **Icons:** `skills`, `addFiles`, `mcpServers`, `submenu`, `openSettings`,
+  `maximizeWidth`, `restoreWidth`.
+- **"Copy source"** of a rich block says "Copied!" on its menu's button.
+- **Fixed:** in a page whose theme styles react-select by `[class*="-menu"]`, a rich
+  block's "More actions" had a box around each entry. Its classes say `popup` now.
+- **Mixed Arabic and English:** a text's direction is by its words, not its first
+  letter (`estimateDirection`, exported; see [Internationalisation](#internationalisation)).
+  A list has one direction, its items none of their own, and a table one too.
+- **Tables** give each column room by its longest cell — short texts stay on one line,
+  sentences get at least a readable one — and scroll sideways, the first column in view,
+  once that no longer fits. They can be expanded to the size of the screen, take the
+  transcript's whole width and be copied as markdown (see [Tables](#tables-in-an-answer)).
+  Until then a column of sentences beside several short ones
+  ran a word to a line in a narrow chat.
+- **Fixed:** in a left-to-right answer a list had no indent, its markers hanging in
+  the margin, and a quote no bar beside it: the right-to-left rules reset both.
 - **Until 2026-12-23** a linked 5.1 drew a chosen skill as a chip above the text,
   opened the picker only for a `/` that started the message or from a `/` button
   beside the `+`, and exported

@@ -1,0 +1,120 @@
+/* A table of an answer, its buttons and its expanded view (MarkdownTable.tsx).
+ *
+ * The cells' own look is `.cb-markdown-content table`'s (MessageBubble.css),
+ * shared with a table a host draws in a block. There the table is the box that
+ * scrolls; here a box around it is, so the buttons beside it stay in place. */
+
+.cb-md-table {
+    --cb-md-table-tools: 58px;
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 0 0.75em;
+    /* At its own start, as its text is: an English table on the left of an
+       Arabic answer. Its margins are read in its own direction. */
+    margin-inline-end: auto;
+}
+
+.cb-md-table-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--cb-border-medium);
+    border-radius: 6px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--cb-border-strong) transparent;
+}
+
+.cb-md-table > .cb-md-table-scroll > table,
+.cb-md-block-body.cb-md-table-full > table {
+    display: table;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    overflow: visible;
+    border: none;
+    border-radius: 0;
+}
+
+/* The transcript's whole width: past its column on both sides, by the margins
+   the component measures. A line may then be as long as the column is. */
+.cb-md-table.is-wide {
+    width: auto;
+    max-width: none;
+}
+
+.cb-md-table.is-wide th,
+.cb-md-table.is-wide td {
+    max-width: none;
+}
+
+/* Clear of the avatar, which it reaches under when nothing is above it. */
+.cb-markdown-content > .cb-md-table.is-wide:first-child {
+    margin-top: var(--cb-space-4);
+}
+
+/* --- Its buttons ---------------------------------------------------------- */
+
+.cb-md-table-tools {
+    position: absolute;
+    /* Inside the border, to the very end: a header cell cut off by the edge
+       would show beside them. */
+    top: 1px;
+    inset-inline-end: 1px;
+    padding: 5px 4px;
+    /* Over the first column's cells, which stay in view as the rest scrolls. */
+    z-index: 2;
+    display: flex;
+    gap: 2px;
+    border-start-end-radius: 5px;
+    background-color: var(--cb-bg-tertiary);
+    opacity: 0;
+    transition: opacity 0.12s ease-out;
+}
+
+/* Theirs in the header's last cell, or they would stand on a short one's name. */
+.cb-md-table th:last-child {
+    padding-inline-end: calc(var(--cb-md-table-tools) + 0.75em);
+}
+
+/* `:focus-visible`: a click leaves focus in them too, and they would stay. */
+.cb-md-table:hover > .cb-md-table-tools,
+.cb-md-table-tools:has(:focus-visible),
+.cb-md-table-tools:has(> .is-open) {
+    opacity: 1;
+}
+
+:root .cb-md-table-tools .cb-md-block-btn {
+    width: 24px;
+    height: 24px;
+}
+
+@media (hover: none) {
+    .cb-md-table-tools {
+        opacity: 1;
+    }
+}
+
+@media print {
+    .cb-md-table-tools {
+        display: none;
+    }
+}
+
+/* --- Expanded -------------------------------------------------------------- */
+
+:root .cb-md-block.is-expanded .cb-md-table-full {
+    padding: 0;
+    font-size: var(--cb-text-base);
+}
+
+.cb-md-block-body.cb-md-table-full th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+/* The corner both the header row and the first column keep in view. */
+.cb-md-block-body.cb-md-table-full th:first-child {
+    z-index: 3;
+}

@@ -23,22 +23,52 @@ export function readDirection(element: Element): TextDirection {
     return marked?.getAttribute('dir') === 'rtl' ? 'rtl' : 'ltr';
 }
 
-/** A `/name` in a text, not a path: a skill's name, which says nothing of the language around it. */
-const SLASH_WORD = /(^|\s)\/[^\s/]*(?=\s|$)/g;
-
 /** The blocks of the scripts written right to left: Hebrew, Arabic and the rest. */
 const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
+/** Code in Markdown, a fence still open included: left to right in every language, and no word of the text's. */
+const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+
+const URL_WORD = /^(?:https?:\/\/|www\.)/i;
+
+/** A skill's `/name`, not a path: a name, which says nothing of the language around it. */
+const SLASH_NAME = /^\/[^\s/]*$/;
+
+/** Above this share of right-to-left words a text is right-to-left: Google's figure. */
+const RTL_WORD_SHARE = 0.4;
+
 /**
- * The direction a text is written in, by its first letter as `dir="auto"`
- * reads it, but for its `/name`s: a skill's name is Latin in every language,
- * and an Arabic message that starts with one is still Arabic. `undefined` when
- * no letter says — the text then runs the way the chat does.
+ * The direction a text is written in, by its words rather than its first
+ * letter (2026-12-23): each word counts for the direction of its own first
+ * letter, and more than 40% of right-to-left words make the text one. It is
+ * the estimate of Google's bidi libraries (Closure's `estimateDirection`, the
+ * Dart `intl` package's `Bidi.estimateDirectionOfText`).
+ *
+ * `dir="auto"` takes the first letter alone, so an Arabic sentence that opens
+ * with an English name — "React هي مكتبة…" — ran left to right, its words out
+ * of order and its full stop at the wrong end. The share is under half because
+ * Arabic prose carries English names and terms far oftener than the reverse.
+ *
+ * Code, URLs and a skill's `/name` are not counted: they are Latin in every
+ * language. `undefined` where nothing says — no words, or numbers alone — and
+ * the text then runs the way the chat does: pass it to `dir` as it is.
  */
-export function writtenDirection(text: string): TextDirection | undefined {
-    const letter = /\p{L}/u.exec(text.replace(SLASH_WORD, '$1'))?.[0];
-    if (!letter) return undefined;
-    return RTL_LETTER.test(letter) ? 'rtl' : 'ltr';
+export function estimateDirection(text: string | null | undefined): TextDirection | undefined {
+    let words = 0;
+    let rtlWords = 0;
+    let hasUrl = false;
+    for (const word of (text ?? '').replace(CODE, ' ').split(/\s+/)) {
+        if (URL_WORD.test(word)) {
+            hasUrl = true;
+            continue;
+        }
+        const letter = SLASH_NAME.test(word) ? undefined : /\p{L}/u.exec(word)?.[0];
+        if (!letter) continue;
+        words += 1;
+        if (RTL_LETTER.test(letter)) rtlWords += 1;
+    }
+    if (words === 0) return hasUrl ? 'ltr' : undefined;
+    return rtlWords > RTL_WORD_SHARE * words ? 'rtl' : 'ltr';
 }
 
 /** The document's own direction — the best guess before the chat has an element to read. */

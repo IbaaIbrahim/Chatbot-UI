@@ -11,7 +11,7 @@ import { SkillPicker } from '../SkillPicker/SkillPicker';
 import { ComposerHighlights } from './ComposerHighlights';
 import { useSkillPicker } from './useSkillPicker';
 import { useStableId } from '../../common/useStableId';
-import { writtenDirection } from '../../common/direction';
+import { estimateDirection } from '../../common/direction';
 import type { TextEdit } from '../../common/skills';
 import {
     resolveStorageUploadUrl,
@@ -464,7 +464,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     // Its own direction, from the words typed: an English question in a
     // right-to-left page starts at the left. With none yet it is the chat's —
     // the placeholder's too.
-    const direction = writtenDirection(input);
+    const direction = estimateDirection(input);
     const chooseFiles = () => fileInputRef.current?.click();
     const cannotAttach = disabled || isUploading || !storageApiUrl;
 
@@ -538,7 +538,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
 
                             {uploadError && (
                                 <div className="cb-upload-error">
-                                    <span className="cb-bidi" dir="auto">{uploadErrorText(uploadError)}</span>
+                                    <span className="cb-bidi" dir={estimateDirection(uploadErrorText(uploadError))}>{uploadErrorText(uploadError)}</span>
                                     <button
                                         type="button"
                                         className="cb-error-dismiss"

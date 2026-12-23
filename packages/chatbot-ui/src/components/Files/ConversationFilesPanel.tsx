@@ -43,6 +43,7 @@ import {
     type ConversationBlock,
     type ConversationItem,
 } from './conversationItems';
+import { estimateDirection } from '../../common/direction';
 
 const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -495,7 +496,7 @@ const ConversationFilesBody: React.FC = () => {
     const subtitle = conversationTitle || countText ? (
         <>
             {conversationTitle && (
-                <span className="cb-files-subtitle-title" dir="auto" title={conversationTitle}>{conversationTitle}</span>
+                <span className="cb-files-subtitle-title" dir={estimateDirection(conversationTitle)} title={conversationTitle}>{conversationTitle}</span>
             )}
             {conversationTitle && countText && <span className="cb-files-subtitle-sep" aria-hidden="true">·</span>}
             {/* Its own direction: untranslated counts in a right-to-left page

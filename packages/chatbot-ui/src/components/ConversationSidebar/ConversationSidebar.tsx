@@ -6,6 +6,7 @@ import type { ChatIcons } from '../../common/icons';
 import type { ChatLabels } from '../../common/labels';
 import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 import { useChatPresentation } from '../ChatContainer/presentation';
+import { estimateDirection } from '../../common/direction';
 
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -185,7 +186,7 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
                 <input
                     ref={inputRef}
                     className="cb-conversation-rename-input"
-                    dir="auto"
+                    dir={estimateDirection(draft)}
                     value={draft}
                     aria-label={labels.conversationTitle}
                     maxLength={200}
@@ -207,7 +208,7 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
                 // Its own direction (2026-10-18): a title in another script
                 // than the page keeps its punctuation where it belongs, and is
                 // cut short at its own end.
-                <div className="cb-conversation-title cb-bidi" dir="auto">{title}</div>
+                <div className="cb-conversation-title cb-bidi" dir={estimateDirection(title)}>{title}</div>
             )}
 
             {hasActions && !isRenaming && (
@@ -549,7 +550,7 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
                         <input
                             type="search"
                             className="cb-drawer-search-input"
-                            dir="auto"
+                            dir={estimateDirection(query)}
                             placeholder={labels.searchPlaceholder}
                             aria-label={labels.searchPlaceholder}
                             value={query}

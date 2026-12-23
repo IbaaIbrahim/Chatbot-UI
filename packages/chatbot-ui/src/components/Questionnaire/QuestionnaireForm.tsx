@@ -1,6 +1,7 @@
 import * as React from 'react';
 import './QuestionnaireForm.css';
 import { useChatFormat } from '../../store/hooks';
+import { estimateDirection } from '../../common/direction';
 
 export type QuestionType = 'single_choice' | 'multi_choice' | 'text';
 
@@ -165,7 +166,7 @@ export const QuestionnaireForm: React.FC<QuestionnaireFormProps> = ({ questions,
         <div className="cb-questionnaire">
             <div className="cb-questionnaire-header">
                 {/* The agent's words, in whatever language it asked in. */}
-                <div className="cb-questionnaire-question cb-bidi" id={questionId} dir="auto">{question.question}</div>
+                <div className="cb-questionnaire-question cb-bidi" id={questionId} dir={estimateDirection(question.question)}>{question.question}</div>
                 {/* A pager for one question is two controls that do nothing. */}
                 {total > 1 && (
                     <span className="cb-questionnaire-counter">
@@ -178,7 +179,7 @@ export const QuestionnaireForm: React.FC<QuestionnaireFormProps> = ({ questions,
                 {question.type === 'text' ? (
                     <textarea
                         className="cb-questionnaire-textarea"
-                        dir="auto"
+                        dir={estimateDirection(answer.text)}
                         value={answer.text}
                         placeholder={labels.answerPlaceholder}
                         aria-labelledby={questionId}
@@ -206,7 +207,7 @@ export const QuestionnaireForm: React.FC<QuestionnaireFormProps> = ({ questions,
                                         checked={checked}
                                         onChange={() => toggleOption(option)}
                                     />
-                                    <span className="cb-bidi" dir="auto">{option}</span>
+                                    <span className="cb-bidi" dir={estimateDirection(option)}>{option}</span>
                                 </label>
                             );
                         })}
@@ -226,7 +227,7 @@ export const QuestionnaireForm: React.FC<QuestionnaireFormProps> = ({ questions,
                                 {answer.otherSelected && (
                                     <input
                                         className="cb-questionnaire-other-input"
-                                        dir="auto"
+                                        dir={estimateDirection(answer.otherText)}
                                         type="text"
                                         value={answer.otherText}
                                         placeholder={labels.customAnswerPlaceholder}
