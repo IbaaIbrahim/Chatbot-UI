@@ -277,6 +277,16 @@ export interface ChatLabels extends DeprecatedLabels {
     /** Closes the expanded overlay. */
     blockClose: string;
 
+    // A table of an answer. Its buttons are `blockExpand` and `blockMore`.
+    /** The expanded view's title. Since 5.1. */
+    table: string;
+    /** Since 5.1. */
+    tableCopyMarkdown: string;
+    /** Lets a table take the transcript's whole width. Since 5.1. */
+    tableMaximizeWidth: string;
+    /** Puts it back in its column. Since 5.1. */
+    tableRestoreWidth: string;
+
     // Attachment viewer
     close: string;
     closeAttachment: string;
@@ -903,6 +913,10 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     blockMore: 'More actions',
     blockCopySource: 'Copy source',
     blockClose: 'Close',
+    table: 'Table',
+    tableCopyMarkdown: 'Copy as Markdown',
+    tableMaximizeWidth: 'Maximize width',
+    tableRestoreWidth: 'Restore width',
 
     close: 'Close',
     closeAttachment: 'Close attachment',

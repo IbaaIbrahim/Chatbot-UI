@@ -38,6 +38,7 @@ import {
     type Place,
     type RowErrorKey,
 } from './FilesShared';
+import { estimateDirection } from '../../common/direction';
 
 const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -724,7 +725,7 @@ const ArtifactsView: React.FC = () => {
                             ref={searchRef}
                             type="search"
                             className="cb-files-search-input"
-                            dir="auto"
+                            dir={estimateDirection(query)}
                             placeholder={labels.searchArtifacts}
                             aria-label={labels.searchArtifacts}
                             // The storage API's limit; StorageClient cuts a longer one too.

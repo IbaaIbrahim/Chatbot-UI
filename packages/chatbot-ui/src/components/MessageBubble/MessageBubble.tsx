@@ -25,6 +25,7 @@ import {
     inferContentType,
     type Attachment,
 } from '../AttachmentViewer/AttachmentViewer';
+import { estimateDirection } from '../../common/direction';
 
 // The attachment shape and its viewer live in ../AttachmentViewer since 4.1,
 // shared with the conversation files panel; re-exported here, where the
@@ -478,7 +479,7 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                                 <polyline points="9 17 4 12 9 7" />
                                 <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
                             </svg>
-                            <span className="cb-reply-indicator-text cb-bidi" dir="auto">
+                            <span className="cb-reply-indicator-text cb-bidi" dir={estimateDirection(props.replyToContent)}>
                                 {props.replyToContent.length > 80
                                     ? props.replyToContent.slice(0, 80) + '...'
                                     : props.replyToContent}
@@ -494,7 +495,7 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                         <div className="cb-edit-container">
                             <textarea
                                 className="cb-edit-textarea"
-                                dir="auto"
+                                dir={estimateDirection(editText)}
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
                                 onKeyDown={handleEditKeyDown}
@@ -606,14 +607,14 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                                     return (
                                         <div key={step.id} className="cb-step-notice" role="status">
                                             <span className="cb-notice-spinner" />
-                                            <span className="cb-step-notice-text cb-bidi" dir="auto">{step.localizedContent?.(localize) ?? step.content}</span>
+                                            <span className="cb-step-notice-text cb-bidi" dir={estimateDirection(step.localizedContent?.(localize) ?? step.content)}>{step.localizedContent?.(localize) ?? step.content}</span>
                                         </div>
                                     );
                                 }
 
                                 if (step.type === 'text') {
                                     return (
-                                        <div key={step.id} className={`cb-message-bubble ${role}`} dir="auto">
+                                        <div key={step.id} className={`cb-message-bubble ${role}`} dir={estimateDirection(step.content)}>
                                             <TypewriterText
                                                 content={step.content || ''}
                                                 shouldAnimate={shouldAnimate && isLast}
@@ -1030,7 +1031,7 @@ const ErrorBlock = ({
                     <line x1="12" y1="8" x2="12" y2="12" />
                     <line x1="12" y1="16" x2="12.01" y2="16" />
                 </svg>
-                <span className="cb-error-text cb-bidi" dir="auto">{text}</span>
+                <span className="cb-error-text cb-bidi" dir={estimateDirection(text)}>{text}</span>
             </div>
             {action?.handler && (
                 <button
@@ -1221,8 +1222,8 @@ const ActivityGroup: React.FC<{ steps: MessageStep[]; props: MessageBubbleViewPr
                 </span>
                 <span className="cb-activity-label" aria-live={live ? 'polite' : undefined}>
                     {/* Its own direction: a live header is the model's latest thought, in whatever language it thinks. */}
-                    <span className="cb-activity-text cb-bidi" dir="auto">{header.text}</span>
-                    {header.detail && <span className="cb-activity-detail" dir="auto">{header.detail}</span>}
+                    <span className="cb-activity-text cb-bidi" dir={estimateDirection(header.text)}>{header.text}</span>
+                    {header.detail && <span className="cb-activity-detail" dir={estimateDirection(header.detail)}>{header.detail}</span>}
                 </span>
                 <svg
                     width="14"
@@ -1401,14 +1402,14 @@ const TypewriterText = ({
     }, [content, shouldAnimate]);
 
     return (
-        // dir="auto" is what makes a mixed-language thread work: the browser
-        // resolves each block's direction from its own first strong character,
-        // so an Arabic answer reads right-to-left and an English one beside it
-        // still reads left-to-right. Set here rather than on the bubble because
-        // this is the element that actually contains the text, in every render
-        // path — and a per-thread or per-app setting would get one of the two
-        // languages wrong.
-        <div className="cb-markdown-content" dir="auto">
+        // Each text's own direction is what makes a mixed-language thread work:
+        // an Arabic answer reads right-to-left and an English one beside it
+        // still reads left-to-right, where a per-thread or per-app setting
+        // would get one of the two languages wrong. By its words, not
+        // `dir="auto"`: that skips the blocks inside, which have a direction
+        // of their own, and so always came out left-to-right. The whole text,
+        // not what the typewriter has shown of it, so it does not turn midway.
+        <div className="cb-markdown-content" dir={estimateDirection(content)}>
             {/* One renderer for every markdown path, so a host's blocks draw
                 wherever an answer appears: here, a sub-agent's result, and the
                 legacy bubble below. */}
@@ -1635,7 +1636,7 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                             <polyline points="9 17 4 12 9 7" />
                             <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
                         </svg>
-                        <span className="cb-reply-indicator-text cb-bidi" dir="auto">
+                        <span className="cb-reply-indicator-text cb-bidi" dir={estimateDirection(props.replyToContent)}>
                             {props.replyToContent.length > 80
                                 ? props.replyToContent.slice(0, 80) + '...'
                                 : props.replyToContent}
@@ -1657,7 +1658,7 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                     <div className="cb-edit-container">
                         <textarea
                             className="cb-edit-textarea"
-                            dir="auto"
+                            dir={estimateDirection(editText)}
                             value={editText}
                             onChange={(e) => setEditText(e.target.value)}
                             onKeyDown={handleEditKeyDown}
@@ -1677,7 +1678,7 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                     </div>
                 ) : displayContent === '' && invokedSkill ? null : (
                     <div className={`cb-message-bubble ${role}`}>
-                <div className="cb-markdown-content" dir="auto">
+                <div className="cb-markdown-content" dir={estimateDirection(content)}>
                             <MarkdownContent
                                 content={displayContent}
                                 skill={invokedSkill}

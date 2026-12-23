@@ -36,6 +36,11 @@ export type {
     McpServersStatus,
 } from './store/types';
 
+// The direction a text is written in, by the share of its words (5.1): for a
+// host that draws the chat's texts, or its own beside them.
+export { estimateDirection } from './common/direction';
+export type { TextDirection } from './common/direction';
+
 // --- Skills: the composer's `/` picker (5.1) --------------------------------
 export {
     pickableSkills,

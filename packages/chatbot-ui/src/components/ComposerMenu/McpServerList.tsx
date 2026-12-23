@@ -1,5 +1,5 @@
 import React from 'react';
-import { writtenDirection } from '../../common/direction';
+import { estimateDirection } from '../../common/direction';
 import { formatLabel } from '../../common/labels';
 import { filterMcpServers } from '../../common/mcpServers';
 import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
@@ -38,7 +38,7 @@ export const McpServerList: React.FC<McpServerListProps> = ({ onLeave }) => {
                     type="text"
                     role="searchbox"
                     className="cb-menu-search"
-                    dir={writtenDirection(query)}
+                    dir={estimateDirection(query)}
                     value={query}
                     onChange={event => setQuery(event.target.value)}
                     placeholder={labels.searchMcpServers}
@@ -46,7 +46,7 @@ export const McpServerList: React.FC<McpServerListProps> = ({ onLeave }) => {
                 />
             )}
             <div className="cb-menu-scroll">
-                {notice && <div className="cb-menu-notice cb-bidi" dir="auto" role="status">{notice}</div>}
+                {notice && <div className="cb-menu-notice cb-bidi" dir={estimateDirection(notice)} role="status">{notice}</div>}
                 {failed && (
                     <button type="button" className="cb-menu-item" onClick={() => void actions.refreshMcpServers()}>
                         <span className="cb-menu-item-label">{labels.retryMcpServers}</span>

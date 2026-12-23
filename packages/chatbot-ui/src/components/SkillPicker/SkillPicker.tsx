@@ -1,7 +1,7 @@
 import React from 'react';
 import '../Menu/Menu.css';
 import './SkillPicker.css';
-import { readDirection } from '../../common/direction';
+import { estimateDirection, readDirection } from '../../common/direction';
 import { formatLabel } from '../../common/labels';
 import { findClippingAncestor, menuBounds } from '../../common/menuRoom';
 import type { ChatSkill } from '../../common/skills';
@@ -158,7 +158,7 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
                 <div key={`skill:${skill.name}`} {...common} title={skill.description ?? undefined}>
                     <span className="cb-skill-option-name cb-bidi" dir="auto">{skill.name}</span>
                     {skill.description && (
-                        <span className="cb-skill-option-desc cb-bidi" dir="auto">{skill.description}</span>
+                        <span className="cb-skill-option-desc cb-bidi" dir={estimateDirection(skill.description)}>{skill.description}</span>
                     )}
                 </div>
             );
@@ -200,7 +200,7 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
         // A press here must not blur the composer's text field, which closes
         // the picker; a click still chooses the row.
         <div ref={panelRef} className="cb-menu cb-skill-picker" onMouseDown={event => event.preventDefault()}>
-            {notice && <div className="cb-menu-notice cb-bidi" dir="auto" role="status">{notice}</div>}
+            {notice && <div className="cb-menu-notice cb-bidi" dir={estimateDirection(notice)} role="status">{notice}</div>}
             <div ref={listRef} id={id} role="listbox" aria-label={labels.skillPicker} className="cb-menu-scroll">
                 {group(mine, 'mine', labels.mySkills)}
                 {group(system, 'system', labels.systemSkills)}

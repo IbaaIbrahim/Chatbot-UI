@@ -7,13 +7,15 @@ import type {
     BlockRenderer,
     BlockRenderProps,
 } from '../../common/chatbotConfig';
-import { readDirection, type TextDirection } from '../../common/direction';
+import { copyText } from '../../common/clipboard';
+import { estimateDirection, useInheritedDirection, type TextDirection } from '../../common/direction';
 import { FOCUSABLE, trapTab } from '../../common/focusTrap';
 import { formatLabel } from '../../common/labels';
 import { blockKeyOf, extractBlockTitle } from '../../common/markdownBlocks';
 import { useStableId } from '../../common/useStableId';
 import { useConfiguredLanguage, useIcons, useLabels, useMarkdownConfig } from '../../store/hooks';
 import { themeAttribute, useChatPresentation } from '../ChatContainer/presentation';
+import { BlockMenu, type BlockMenuItem } from './BlockMenu';
 
 const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
@@ -96,7 +98,7 @@ const BlockSkeleton: React.FC<{ language: string; source: string; renderer: Bloc
             role="status"
             aria-busy="true"
         >
-            {title && <div className="cb-md-block-skeleton-title" dir="auto">{title}</div>}
+            {title && <div className="cb-md-block-skeleton-title" dir={estimateDirection(title)}>{title}</div>}
             <div className="cb-md-block-skeleton-shimmer" aria-hidden="true" />
             <div className="cb-md-block-skeleton-text">{formatLabel(labels.blockPreparing, { label })}</div>
         </div>
@@ -226,15 +228,21 @@ const BlockFrame: React.FC<BlockFrameProps> = props => {
         }
     }, [language, messageElement]);
 
-    const copySource = useCallback(() => {
-        void copyText(source);
-    }, [source]);
-
     // A render follows every change of signature; the closures stay in the ref.
     const actions = actionsRef.current;
     const toolbarActions = actions.filter(action => action.placement === 'toolbar');
     const menuActions = actions.filter(action => action.placement !== 'toolbar');
     const failed = failure !== null;
+    const menuItems = (): BlockMenuItem[] => [
+        ...(failed ? [] : menuActions).map(({ id, label: actionLabel, icon, disabled }) => ({
+            id: `action:${id}`,
+            label: actionLabel,
+            icon,
+            disabled,
+            onSelect: () => runAction(id),
+        })),
+        { id: 'copy-source', label: labels.blockCopySource, icon: icons.copy, doneLabel: labels.copied, onSelect: () => copyText(source) },
+    ];
     const shownTitle = title ?? (failed ? extractBlockTitle(source) : null);
 
     const renderProps: BlockRenderProps = {
@@ -307,7 +315,7 @@ const BlockFrame: React.FC<BlockFrameProps> = props => {
                 aria-label={shownTitle ? undefined : label}
             >
                 <div className="cb-md-block-header">
-                    <div id={titleId} className="cb-md-block-title" dir="auto" title={shownTitle ?? undefined}>
+                    <div id={titleId} className="cb-md-block-title" dir={estimateDirection(shownTitle)} title={shownTitle ?? undefined}>
                         {shownTitle}
                     </div>
                     <div className="cb-md-block-toolbar">
@@ -336,11 +344,7 @@ const BlockFrame: React.FC<BlockFrameProps> = props => {
                                 {icons.expand}
                             </button>
                         )}
-                        <BlockMenu
-                            actions={failed ? [] : menuActions}
-                            onRun={runAction}
-                            onCopySource={copySource}
-                        />
+                        <BlockMenu items={menuItems} />
                         {/* The close button ends the header, after "More
                             actions" — the logical end, so on the left in a
                             right-to-left page. Until 2026-10-14 it sat between
@@ -362,86 +366,6 @@ const BlockFrame: React.FC<BlockFrameProps> = props => {
             </figure>
             {overlay}
         </>
-    );
-};
-
-// --- Menu ---------------------------------------------------------------------
-
-const BlockMenu: React.FC<{
-    actions: BlockAction[];
-    onRun: (id: string) => void;
-    onCopySource: () => void;
-}> = ({ actions, onRun, onCopySource }) => {
-    const labels = useLabels();
-    const icons = useIcons();
-    const [open, setOpen] = useState(false);
-    const containerRef = useRef<HTMLDivElement>(null);
-
-    useEffect(() => {
-        if (!open) return undefined;
-        const closeOnOutsidePointer = (event: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
-        };
-        document.addEventListener('mousedown', closeOnOutsidePointer);
-        return () => document.removeEventListener('mousedown', closeOnOutsidePointer);
-    }, [open]);
-
-    const choose = (run: () => void) => () => {
-        setOpen(false);
-        run();
-    };
-
-    return (
-        <div
-            className="cb-md-block-menu-container"
-            ref={containerRef}
-            onKeyDown={event => {
-                // Before the overlay's own Escape, which would close the
-                // whole expanded view instead of just this menu.
-                if (event.key === 'Escape' && open) {
-                    event.stopPropagation();
-                    setOpen(false);
-                }
-            }}
-        >
-            <button
-                type="button"
-                className="cb-md-block-btn cb-md-block-more"
-                onClick={() => setOpen(value => !value)}
-                aria-label={labels.blockMore}
-                title={labels.blockMore}
-                aria-haspopup="menu"
-                aria-expanded={open}
-            >
-                {icons.more}
-            </button>
-            {open && (
-                <div className="cb-md-block-menu" role="menu">
-                    {actions.map(action => (
-                        <button
-                            key={action.id}
-                            type="button"
-                            role="menuitem"
-                            className="cb-md-block-menu-item"
-                            disabled={action.disabled}
-                            onClick={choose(() => onRun(action.id))}
-                        >
-                            {action.icon && <span className="cb-md-block-menu-icon" aria-hidden="true">{action.icon}</span>}
-                            <span>{action.label}</span>
-                        </button>
-                    ))}
-                    <button
-                        type="button"
-                        role="menuitem"
-                        className="cb-md-block-menu-item"
-                        onClick={choose(onCopySource)}
-                    >
-                        <span className="cb-md-block-menu-icon" aria-hidden="true">{icons.copy}</span>
-                        <span>{labels.blockCopySource}</span>
-                    </button>
-                </div>
-            )}
-        </div>
     );
 };
 
@@ -496,7 +420,7 @@ const BlockFallback: React.FC<{ label: string; reason: string | null; source: st
         : formatLabel(labels.blockFailed, { label });
     return (
         <div className="cb-md-block-fallback" role="alert">
-            <p className="cb-md-block-fallback-text" dir="auto">{headline}</p>
+            <p className="cb-md-block-fallback-text" dir={estimateDirection(headline)}>{headline}</p>
             <details className="cb-md-block-source">
                 <summary>{labels.blockShowSource}</summary>
                 <pre dir="ltr"><code>{source}</code></pre>
@@ -733,18 +657,14 @@ function useElementWidth(ref: React.RefObject<HTMLElement>): number {
 }
 
 /**
- * The direction the browser resolved for the text around the block. Its
- * container is `dir="auto"`, so an Arabic answer is right-to-left and an
- * English one beside it is not; only the browser knows which this is.
+ * The direction the browser resolved for the text around the block: an Arabic
+ * answer is right-to-left and an English one beside it is not, and while one
+ * streams its words may yet turn it.
  */
 function useDirection(ref: React.RefObject<HTMLElement>): TextDirection {
-    const [direction, setDirection] = useState<TextDirection>('ltr');
-    useLayoutEffect(() => {
-        const element = ref.current;
-        if (!element) return;
-        setDirection(readDirection(element));
-    }, [ref]);
-    return direction;
+    const [element, setElement] = useState<HTMLElement | null>(null);
+    useLayoutEffect(() => setElement(ref.current), [ref]);
+    return useInheritedDirection(element);
 }
 
 const LIGHT_QUERY = '(prefers-color-scheme: light)';
@@ -778,26 +698,4 @@ function useResolvedTheme(): 'light' | 'dark' {
     }, [theme]);
     if (theme === 'system') return light ? 'light' : 'dark';
     return theme;
-}
-
-/** The clipboard where there is one; a hidden textarea where there is not. */
-async function copyText(text: string): Promise<void> {
-    try {
-        await navigator.clipboard.writeText(text);
-        return;
-    } catch {
-        // Not permitted, or not a secure context: the old way below.
-    }
-    if (typeof document === 'undefined') return;
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-        document.execCommand('copy');
-    } finally {
-        textarea.remove();
-    }
 }
