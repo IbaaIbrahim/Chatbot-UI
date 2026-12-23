@@ -26,6 +26,7 @@ changes — not on every streamed token.
 - [Meta-tool steps](#meta-tool-steps)
 - [The app's tools and skills](#the-apps-tools-and-skills)
 - [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
+- [MCP servers: the `+` menu](#mcp-servers-the--menu)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
@@ -118,6 +119,7 @@ call re-renders on every change unless it is paired with an equality function;
 | `search` | `{ query, results, isSearching }` — the active search, if any. |
 | `registeredTools`, `enabledToolIds`, `handledToolSlugs` | Tools: the host's handlers, the tools the next jobs offer from their first step (`enabled_tool_ids`), and the slugs the host handles. *Until 4.6 also `enablableTools`, the tools menu's list.* |
 | `canPickSkills`, `skills`, `skillsStatus`, `canManageSkills` | The `/` picker (5.1): whether the provider has a `skills` adapter, the skills the user may choose as last listed (`ChatSkill[]`), where the last read stands (`'idle'`, `'loading'`, `'ready'` or `'failed'`), and whether the adapter has `onManage`. See [Choosing a skill](#choosing-a-skill-the--picker). |
+| `canSwitchMcpServers`, `mcpServers`, `mcpServersStatus`, `canManageMcpServers` | The `+` menu's MCP servers (5.1), on the same terms: whether the provider has an `mcpServers` adapter, the user's servers each with `enabled` (`ChatMcpServer[]`), where the last read stands, and whether the adapter has `onManage`. See [MCP servers](#mcp-servers-the--menu). |
 
 ## Acting: `useChatActions`
 
@@ -139,7 +141,7 @@ closure to capture: every call acts on the current state.
 | `saveArtifact(jobUuid, file, options?)` | `saveFile` with `isArtifact: true` — listed under "Artifacts". A block's Save passes its `blockKey` prop (`options.blockKey`), which marks that block "Saved". |
 | `saveGeneratedFile(attachmentUuid)` | Saves a file the application generated (an export) as an artifact: the storage API copies it. Resolves to the copy (the existing one when saved before); rejects with the server's reason (409 `NOT_GENERATED` for an upload or an artifact), or at once without a storage API. |
 | `deleteArtifact(attachmentUuid)` | Deletes one of the user's artifacts; rejects when the server refuses. |
-| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; start `text` with its `/name` too (`skillPrompt(name, args)`). |
+| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; name it in `text` too, as `/name` anywhere (`skillPrompt(name, args)` puts it first). |
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
@@ -156,6 +158,7 @@ closure to capture: every call acts on the current state.
 | `focusComposer()` | Focuses the composer, unless the user is already typing somewhere. |
 | `setComposerText(text)` | Replaces the composer's text and focuses it — to prefill a prompt from a page button. Leaves the Artifacts view, which stands where the composer is. |
 | `refreshSkills()`, `manageSkills()` | Reads the skills again through the `skills` adapter, resolving once the read settled — after the host's settings changed one, say — and calls the adapter's `onManage`. Since 5.1. |
+| `refreshMcpServers()`, `setMcpServerEnabled(uuid, enabled)`, `manageMcpServers()` | Reads the MCP servers again through the `mcpServers` adapter; switches one (resolves once it settled, kept or put back); and calls the adapter's `onManage`. Since 5.1. |
 
 ## Reacting: `useChatEvent`
 
@@ -209,6 +212,7 @@ or `useChatEvent('sidebar.opened', …)`. To *replace* the default, control
 | `userName` | `labels.defaultUserName` (`'User'`) | Fills `{name}` in the greeting. |
 | `tools` | — | See [The `tools` prop](#the-tools-prop). |
 | `skills` | — | `{ list, onManage? }`: the skills the composer's `/` picker offers, listed through the host's own backend. See [Choosing a skill](#choosing-a-skill-the--picker). Since 5.1. |
+| `mcpServers` | — | `{ list, setEnabled, onManage? }`: the user's MCP servers and their switches, through the host's own backend; with it the composer's `+` menu lists them. See [MCP servers](#mcp-servers-the--menu). Since 5.1. |
 | `standingContext` | — | `{ list, create, update, remove }`: "Memory & instructions" through the host's own backend instead of the Gateway. See [Memory & instructions](#memory--instructions). Since 5.1. |
 | `config` | — | See [Configuration](#configuration). Memoise it. |
 | `open`, `defaultOpen`, `onOpenChange` | uncontrolled, `true` | Presence. |
@@ -627,7 +631,7 @@ Its text is the `standing*` labels, plus `edit`, `cancel`, `retry`, `close` and
 
 | Key | Default | Shows when |
 | --- | --- | --- |
-| `attachments` | `true` | The attach button; uploading needs `storageApiUrl` and `accessToken`. It takes images (JPEG, PNG, GIF, WebP), PDF, plain text, CSV, Word (`.docx`) and Excel (`.xlsx`, `.xls`) — the storage API's upload types, kept in `UPLOADABLE_TYPES` (`src/common/attachmentUtils.ts`). A file the browser gives no type, or one not in that list (`application/wps-office.xlsx` on Linux with WPS Office), is judged by its extension. *Until 4.5.3, no Word or Excel.* |
+| `attachments` | `true` | The attach button, or with a `skills` or an `mcpServers` adapter the `+` menu's "Add files or photos" (`false` leaves the menu without it); uploading needs `storageApiUrl` and `accessToken`. It takes images (JPEG, PNG, GIF, WebP), PDF, plain text, CSV, Word (`.docx`) and Excel (`.xlsx`, `.xls`) — the storage API's upload types, kept in `UPLOADABLE_TYPES` (`src/common/attachmentUtils.ts`). A file the browser gives no type, or one not in that list (`application/wps-office.xlsx` on Linux with WPS Office), is judged by its extension. *Until 4.5.3, no Word or Excel.* |
 | `tools` | — | No effect since 4.6, accepted so a host passing it still builds. *Until 4.6 the tools menu of user-switchable tools, which the platform listed through `GET /v1/user/tools/enablable` until it removed that route on 2026-12-08.* |
 | `density` | `'auto'` | Not a control: how much room the composer takes — see below. |
 | `usage` | `true` | The consumption indicator under the composer: a ring for the context window, and the conversation's total credits beside it (*until 4.0, the window's percentage, or the latest turn's credits*). |
@@ -656,9 +660,8 @@ steps only — meta-tool calls, refusals and the sub-agent hand-off are free and
 counted.
 
 **Density.** `'comfortable'` is the roomy box: the text above a row of buttons.
-`'compact'` is a single 48px row — attach and, with a `skills` adapter, the `/`
-button on the left (the tools button until 4.6), mic and send on the right, the
-text between them — with the disclaimer and the usage ring on the
+`'compact'` is a single 48px row — the `+` on the left (with the tools button until
+4.6), mic and send on the right, the text between them — with the disclaimer and the usage ring on the
 footer line beneath. `'auto'`, the default, is comfortable while the
 conversation is empty, where the composer is the page, and compact once it has
 messages, where the height belongs to the transcript. On that footer line the
@@ -779,7 +782,10 @@ The keys, by area: header (`brandTitle`, `openSidebar`, `closeSidebar`, `newChat
 `waitingForUploads`, `stop`, `stopping`, `disclaimer`); the skill picker (5.1:
 `skillPicker`, `mySkills`, `systemSkills`, `manageSkills`, `loadingSkills`,
 `skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`, `chosenSkill`,
-`removeSkill`); messages
+`typeToFilter`); the `+` menu (5.1: `composerMenu`, `addFiles`, `mcpServers`,
+`searchMcpServers`, `manageMcpServers`, `loadingMcpServers`,
+`mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`);
+messages
 (`assistantName`, `copy`, `copied`, `reply`, `edit`, `retry`, `continue`,
 `thinking`, `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
 `toolRunning`, `toolFailed`, `toolRan`, `openResult`, `openPreview`,
@@ -796,6 +802,8 @@ see [Meta-tool steps](#meta-tool-steps)); the activity section
 [The activity section](#the-activity-section));
 rich blocks (`blockPreparing`, `blockFailed`, `blockShowSource`, `blockExpand`,
 `blockMore`, `blockCopySource`, `blockClose` — see [Rich blocks](#rich-blocks-charts-tables-and-cards-in-an-answer));
+a table (`table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`, and the
+blocks' `blockExpand`, `blockMore` and `blockClose` — see [Tables](#tables-in-an-answer));
 attachment viewer (`close`, `closeAttachment`, `attachmentLoadFailed`,
 `attachmentLoadFailedStatus`, `attachmentNoAuth`, `pdfLoadFailed`, `downloadFile`,
 `downloadFailed`, `previewTruncated`¹); conversation files and artifacts (`conversationFiles`,
@@ -874,7 +882,8 @@ theme.
 `star`, `starFilled`, `sectionCollapsed`, `sectionExpanded`, `promptRow`, `delete`,
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
-`skills` (the composer's `/` button and a chosen skill's chip, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `openConversation`, `back`
+`addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -991,18 +1000,38 @@ which are portals) from `language`, so screen readers pronounce it in that
 language; without one the chat inherits the page's `lang`. The **layout's**
 direction stays the page's (`dir` on `<html>` or an ancestor — see [Side and
 right-to-left pages](#side-and-right-to-left-pages)): a language is not a
-layout. Text whose direction can differ from the page's is `dir="auto"` — its
-own first strong letter decides — so an English sentence in a right-to-left chat
-reads "What would you like to do?", not "?What would you like to do": the
-greeting, privacy badges, suggestions, quick actions and their prompts, feature
-cards, conversation titles, file names, attachment chips, a sub-agent's name,
-errors and notices, the activity header, the questionnaire's question and
-options, approval cards, and in an answer every paragraph, list item, heading,
-quote and table cell (code stays left-to-right). The composer, the edit box and
-the search fields are `dir="auto"` too: empty, they — and their placeholders —
-take the chat's direction. Chrome text of that kind keeps the chat's alignment
-(`.cb-bidi`: `text-align: match-parent`); an answer's blocks align to their own
-start.
+layout. Text whose direction can differ from the page's has its own, **by its
+words, not its first letter** (5.1; `dir="auto"`, the browser's first-letter rule,
+until 2026-12-23): each word counts for the direction of its own first letter, and
+above 40% of right-to-left words the text is right-to-left. It is the estimate of
+Google's bidi libraries, `estimateDirection` here and exported for a host's own
+texts:
+
+```tsx
+import { estimateDirection } from 'iocloud-chatbot-library';
+
+estimateDirection('React هي مكتبة لبناء الواجهات.'); // 'rtl': it only opens in English
+estimateDirection('The word السلامة means safety.'); // 'ltr'
+estimateDirection('42');                              // undefined: the page's
+
+<p dir={estimateDirection(text)}>{text}</p>
+```
+
+Code, URLs and a skill's `/name` are not counted, being Latin in every language, and
+a text with no word of its own follows the chat. So an English sentence in a
+right-to-left chat reads "What would you like to do?", not "?What would you like to
+do", and an Arabic one that opens with an English name keeps its words in order. It
+holds for the greeting, privacy badges, suggestions, quick actions and their prompts,
+feature cards, conversation titles, errors and notices, the activity header, the
+questionnaire's question and options, approval cards, skill descriptions, the composer,
+the edit box and the search fields (empty, they and their placeholders take the
+chat's); and in a message for the whole, and for every paragraph, heading, quote,
+table and cell. **A list has one direction**, by all its items, and everything in it
+follows, so its markers stand on one side. Code stays left-to-right. A name alone — a
+file's, an agent's, a skill's, a server's — is `dir="auto"`. While an answer streams, a
+paragraph may turn once, as its first words arrive. Chrome text keeps the chat's
+alignment (`.cb-bidi`: `text-align: match-parent`); an answer's blocks align to their
+own start.
 
 **A tool's name** is worked out when its row is drawn — never stored — so it
 follows the language, live and in a reloaded conversation alike
@@ -1263,6 +1292,24 @@ streaming (pass `streaming` while the block's turn is still under way, and a
 frame, so its own Save saves it against `jobUuid` (pass the turn's). `<BlockDialog label onClose returnFocusTo?>` is the library's expanded
 overlay around it — a modal dialog over the page, as the files panel opens a
 block in.
+
+## Tables in an answer
+
+Since 5.1. Every markdown table (`MarkdownTable`, drawn by `MarkdownContent`) has two
+buttons over the end of its header, shown with the pointer on the table or the
+keyboard in them, and always on a touch screen:
+
+- **Expand** opens it at the size of the screen, in the dialog a rich block opens in:
+  its header row and first column stay in view.
+- **More actions**: **Copy as Markdown**, the table as the answer wrote it; and
+  **Maximize width**, the table past its column to the transcript's edges, until
+  "Restore width". The width is offered where there is something to gain, so not
+  outside a transcript (`.cb-scroll-view`), and is not remembered over a reload.
+
+Each column has room by its longest cell (`common/tableColumns.ts`): short texts stay
+on one line, sentences get at least a readable one, and the table scrolls sideways
+once that no longer fits. A table a host draws in its own block has none of this but
+the column rules' defaults. The buttons are not printed.
 
 ## Conversation files and artifacts
 
@@ -1827,47 +1874,102 @@ rule is that administration goes through its own backend keeps it that way. The
 adapter may be written inline: it is keyed on whether there is one, not on its
 identity.
 
-**The picker.** With an adapter the composer has a `/` button
-(`labels.skillPicker`, `icons.skills`), and a `/` typed as the message's first
-character opens the picker too — the button only puts the `/` there. It lists
-**My skills** (`labels.mySkills`) and **System skills** (`labels.systemSkills`),
-filtered by what follows the `/`: a name that starts with it first, then one
-that holds it, then a description that does (a server's skill is found by its
-own name as well). The arrows move, Enter or Tab chooses, Escape closes it until
-the text after the `/` changes, and leaving the box closes it. Focus stays in the
-text box, which names the list and its active row (`aria-controls`,
+**The picker.** With an adapter, a `/` typed anywhere in the message opens a
+compact menu at it: at the start of the text or after whitespace, never inside a
+word, a URL or a path (`slashTokenAt`). **Skills** (`labels.skillPicker`) in the
+composer's [`+` menu](#mcp-servers-the--menu) types one at the caret. The menu lists **My skills** (`labels.mySkills`) and
+**System skills** (`labels.systemSkills`), one line each — the name, then as much
+of the description as fits, the whole of it in the tooltip — filtered by what
+follows the `/` up to the caret: a name that starts with it first, then one that
+holds it, then a description that does (a server's skill is found by its own name
+as well). Until something is typed, `labels.typeToFilter` stands after the `/`.
+
+The arrows move, Enter, Tab or a click chooses, and Escape closes the menu for as
+long as that `/` is being typed, leaving the text as it is. Leaving the box or
+moving the caret off the `/` closes it too, and only typing opens it: a caret
+passing through a name already written does not. Focus stays in the text box,
+which names the list and its active row (`aria-controls`,
 `aria-activedescendant`, `aria-autocomplete="list"`), so a screen reader follows
 the rows while the user types. Under the list come **Try again**
 (`labels.retrySkills`) after a failed read, and **Manage skills**
 (`labels.manageSkills`) when the adapter has `onManage`; Enter on a query that
 matches no skill sends the message, unless the user moved to one of those. The
-picker sits above the composer at its start, or, in a chat 520px wide or less
-(a container query on the composer's box), as a sheet across the whole box with
-rows tall enough for a finger.
+menu opens above the line, or below it where there is more room, and stays inside
+the composer's width; on a touch screen its rows are 44px tall.
 
-**The chip.** A chosen skill is a chip above the text (`SkillChip`, its remove
-button `labels.removeSkill`; Backspace at the very start removes it too), and
-what was typed after the `/` token stays as the skill's arguments. A chip with
-no text is a message on its own.
+**A chosen skill is text.** Its `/name` takes the place of the `/` typed, with the
+caret after it and the words around it kept, and is marked while the message will
+run it. It is edited and deleted like any word: the text alone says what runs, so
+a `/name` typed or pasted by hand counts as well, and one with a letter missing
+does not. **One skill runs per message**, as the platform takes one: the one
+picked last, or else the first in the text. Another `/name` stays as text,
+unmarked, and the model still reads it. (`skillMentions`, `skillToInvoke`; the
+marks are drawn by `ComposerHighlights`, the same text unseen behind the field.)
+The text runs in the direction of the user's words, a skill's name left out: an
+Arabic message that starts with one is still right-to-left.
 
-**What is sent.** `/name`, then the arguments, as the message's text
-(`skillPrompt(name, args)`), and the name as the job's `invoked_skill`. The
-platform strips the `/name` from the arguments; where `invoked_skill` is not
-read, the text still invokes the skill. A typed `/name …` that names one of the
-user's skills is sent the same way without being picked; one that names none is
-sent as typed. Send one yourself with
+**What is sent.** The message as written, and the skill's name as the job's
+`invoked_skill`. The platform gives the skill the whole message as its arguments,
+less a `/name` it starts with. The platform reads a `/name` by itself only at the
+very start of a message, so for one further in `invoked_skill` is what runs it.
+Send one yourself with
 `useChatActions().sendMessage(skillPrompt(name, args), files, { invokedSkill: name })`.
 The Gateway refuses a skill the user cannot reach with `422 SKILL_NOT_AVAILABLE`,
 and the turn shows the refusal as any other.
 
-**In the transcript.** The message shows the chip and its text without the
-`/name`, live and when the conversation is opened again: the platform's load of a
-chosen skill comes before the turn's first model step, and `invokedSkillOf(job)`
-reads it back from the history (a load after a model step is the model's own
-choice). The turn's activity then starts with "Loaded skill · name".
+**In the transcript.** The message reads as it was written, the skill's `/name`
+marked where the user put it, live and when the conversation is opened again: the
+platform's load of a chosen skill comes before the turn's first model step, and
+`invokedSkillOf(job)` reads it back from the history (a load after a model step is
+the model's own choice). A message sent with a skill its text does not name shows
+it as a chip above (`SkillChip`). The turn's activity then starts with "Loaded
+skill · name".
 
-Without a `skills` adapter there is no button and no picker, and a typed
+Without a `skills` adapter there is no picker, and a typed
 `/name` is sent as text, which the platform also reads.
+
+## MCP servers: the `+` menu
+
+Since 5.1. With a `skills` or an `mcpServers` adapter the composer's `+` opens a
+menu instead of the file chooser: **Add files or photos** (`labels.addFiles`),
+**Skills**, which types a `/` at the caret (with a `skills` adapter), and, with an
+`mcpServers` adapter, **Connections** (`labels.mcpServers`): the MCP servers that reach the user, each with a switch, a
+search field, and **Manage connections** (`labels.manageMcpServers`) when the
+adapter has `onManage`.
+
+```tsx
+<ChatbotProvider
+  client={client}
+  mcpServers={{
+    // The same listing the skills come from: its `mcp_servers` as they come.
+    list: () => backend.myCapabilities().then(capabilities => capabilities.mcp_servers),
+    setEnabled: (uuid, enabled) => backend.switchMcpServer(uuid, enabled),
+    onManage: () => navigate('/settings/ai#tools'),
+  }}
+>
+```
+
+`list` resolves to `ChatMcpServer`s (`uuid`, `name`, `enabled`) and is read each
+time the menu opens. As with the skills, the library asks the platform nothing
+itself, and the adapter may be written inline.
+
+**A switch** is the user's own (the platform's capability switches): off, their
+next message has none of the server's tools or skills, and the skills leave the
+picker (the platform's rule since 2026-12-23; *before that its `mcp_server` switch
+covered the tools alone*). On again, they return, less any skill the user switched
+off by itself. It moves at once, calls `setEnabled`, and goes back when that
+rejects — the host says why, as the chat does not know. The switches of one server
+go out in turn, so the last one pressed stands, and a list answered meanwhile does
+not undo it. Once one is kept the skills are read again, for a host whose list
+follows its servers.
+
+The list opens beside the menu, on a click, the arrow towards it or the pointer
+over its entry, and closes when the pointer rests on another entry. A chat too narrow for both, such as the floating card, shows it in
+the menu's place on a click, with a way back. The arrows move within a panel,
+Escape leaves the list and then the menu, with focus back on the `+`; a press
+outside, or Tab past the end, closes it.
+
+Without either adapter the `+` chooses files, as before.
 
 ## The `tools` prop
 
@@ -2147,23 +2249,53 @@ message starts with.
 
 Nothing a 5.0 host does changes. New, all optional:
 
-- **`skills` prop** — the composer's `/` picker, a chosen skill's chip, and
-  `invoked_skill` on the job (see [Choosing a skill](#choosing-a-skill-the--picker)).
+- **`skills` prop** — the composer's `/` picker, opened by a `/` anywhere in the
+  message, the chosen skill in the text as `/name`, and `invoked_skill` on the job (see [Choosing a skill](#choosing-a-skill-the--picker)).
   With it, `useChatState`'s `canPickSkills`, `skills`, `skillsStatus` and
   `canManageSkills`, and `useChatActions().refreshSkills()` / `manageSkills()`.
+- **`mcpServers` prop** — the composer's `+` as a menu, with the user's MCP
+  servers and their switches (see [MCP servers](#mcp-servers-the--menu)). With it,
+  `useChatState`'s `canSwitchMcpServers`, `mcpServers`, `mcpServersStatus` and
+  `canManageMcpServers`, and `useChatActions().refreshMcpServers()`,
+  `setMcpServerEnabled()` and `manageMcpServers()`.
 - **`standingContext` prop** — "Memory & instructions" through the host's own
   backend instead of the Gateway (see [Memory & instructions](#memory--instructions)).
 - **`sendMessage(text, files?, options?)`** — `options.invokedSkill`; the
   `message.sent` event carries it as `invokedSkill`. `StreamChatClient.sendMessage`
   takes the same `options` sixth; a client of a host's own may ignore it.
-- **`MessageProps.invokedSkill`** — a user's message draws the chip.
+- **`MessageProps.invokedSkill`** — a user's message marks the skill's `/name`.
+  `MarkdownContent` takes it as `skill`.
 - **Exports:** `ChatSkill`, `SkillsAdapter`, `SkillsStatus`, `SendMessageOptions`,
-  `SkillPicker`, `SkillChip`, and the pure helpers `pickableSkills`,
-  `groupSkills`, `filterSkills`, `slashTokenAt`, `typedSkill`, `skillPrompt`,
-  `withoutSkillPrefix` and `invokedSkillOf`.
+  `ChatMcpServer`, `McpServersAdapter`, `McpServersStatus`, `SkillPicker`,
+  `SkillChip`, and the pure helpers `pickableSkills`, `groupSkills`,
+  `filterSkills`, `slashTokenAt`, `insertSlash`, `insertSkill`, `skillMentions`,
+  `skillToInvoke`, `skillPrompt` and `invokedSkillOf`.
 - **Labels:** `skillPicker`, `mySkills`, `systemSkills`, `manageSkills`,
   `loadingSkills`, `skillsLoadFailed`, `retrySkills`, `noSkills`, `noSkillsMatch`,
-  `chosenSkill`, `removeSkill`. **Icon:** `skills`.
+  `chosenSkill`, `typeToFilter`, `composerMenu`, `addFiles`, `mcpServers`,
+  `searchMcpServers`, `manageMcpServers`, `loadingMcpServers`,
+  `mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`,
+  `table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`.
+  **Icons:** `skills`, `addFiles`, `mcpServers`, `submenu`, `openSettings`,
+  `maximizeWidth`, `restoreWidth`.
+- **"Copy source"** of a rich block says "Copied!" on its menu's button.
+- **Fixed:** in a page whose theme styles react-select by `[class*="-menu"]`, a rich
+  block's "More actions" had a box around each entry. Its classes say `popup` now.
+- **Mixed Arabic and English:** a text's direction is by its words, not its first
+  letter (`estimateDirection`, exported; see [Internationalisation](#internationalisation)).
+  A list has one direction, its items none of their own, and a table one too.
+- **Tables** give each column room by its longest cell — short texts stay on one line,
+  sentences get at least a readable one — and scroll sideways, the first column in view,
+  once that no longer fits. They can be expanded to the size of the screen, take the
+  transcript's whole width and be copied as markdown (see [Tables](#tables-in-an-answer)).
+  Until then a column of sentences beside several short ones
+  ran a word to a line in a narrow chat.
+- **Fixed:** in a left-to-right answer a list had no indent, its markers hanging in
+  the margin, and a quote no bar beside it: the right-to-left rules reset both.
+- **Until 2026-12-23** a linked 5.1 drew a chosen skill as a chip above the text,
+  opened the picker only for a `/` that started the message or from a `/` button
+  beside the `+`, and exported
+  `typedSkill`, `withoutSkillPrefix` and the label `removeSkill`, which are gone.
 - **Fixed:** the activity line counts the platform's `tool_search` as a search
   ("searched 2 times"), not as a tool it ran.
 

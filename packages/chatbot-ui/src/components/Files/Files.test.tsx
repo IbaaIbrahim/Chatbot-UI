@@ -2119,7 +2119,7 @@ describe('the conversation files panel — everything of the conversation', () =
         const dialog = page.querySelector<HTMLElement>('.cb-files-panel[role="dialog"]')!;
         const subtitle = dialog.querySelector('.cb-files-header .cb-files-subtitle')!;
         expect(subtitle.querySelector('.cb-files-subtitle-title')?.textContent).toBe('Inspection trends');
-        expect(subtitle.querySelector('.cb-files-subtitle-title')?.getAttribute('dir')).toBe('auto');
+        expect(subtitle.querySelector('.cb-files-subtitle-title')?.getAttribute('dir')).toBe('ltr');
         expect(subtitle.querySelector('.cb-files-subtitle-counts')?.textContent).toBe('5 items · 2 saved');
         // It describes the dialog; the title still names it.
         expect(dialog.getAttribute('aria-describedby')).toBe(subtitle.id);

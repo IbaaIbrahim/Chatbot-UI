@@ -3,17 +3,23 @@ import ReactMarkdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { BlockRenderer } from '../../common/chatbotConfig';
+import { estimateDirection } from '../../common/direction';
+import { formatLabel } from '../../common/labels';
 import { isFenceClosed, normalizeLineEndings, rendererFor } from '../../common/markdownBlocks';
+import { skillMentions } from '../../common/skills';
+import { remarkTableColumns } from '../../common/tableColumns';
 import { useActiveConversationId, useChatFormat, useMarkdownConfig } from '../../store/hooks';
 import { MarkdownBlock } from '../MarkdownBlock/MarkdownBlock';
+import { MarkdownTable } from '../MarkdownTable/MarkdownTable';
 
 const { createContext, useCallback, useContext, useMemo, useRef } = React;
 
-/** The little of the markdown tree {@link remarkLineBreaks} walks. */
+/** The little of the markdown tree {@link remarkLineBreaks} and {@link remarkSkillMention} walk. */
 interface MdastNode {
     type: string;
     value?: string;
     children?: MdastNode[];
+    data?: { hName: string; hProperties: Record<string, unknown> };
 }
 
 /**
@@ -38,8 +44,40 @@ function remarkLineBreaks() {
     return split;
 }
 
-const REMARK_PLUGINS = [remarkGfm];
-const REMARK_PLUGINS_WITH_BREAKS = [remarkGfm, remarkLineBreaks];
+/**
+ * Marks a skill's `/name` in a text (since 5.1): the skill a user's message
+ * ran, where they put it, in its own direction. Code is not marked, as in
+ * {@link remarkLineBreaks}.
+ */
+function remarkSkillMention({ name, title }: { name: string; title: string }) {
+    const mark = (node: MdastNode) => {
+        if (!node.children) return;
+        node.children = node.children.flatMap((child): MdastNode[] => {
+            if (child.type !== 'text' || !child.value) {
+                mark(child);
+                return [child];
+            }
+            const text = child.value;
+            const parts: MdastNode[] = [];
+            let from = 0;
+            skillMentions(text, [{ name }]).forEach(({ start, end }) => {
+                if (start > from) parts.push({ type: 'text', value: text.slice(from, start) });
+                parts.push({
+                    type: 'skillMention',
+                    data: { hName: 'span', hProperties: { className: ['cb-skill-mention'], dir: 'ltr', title } },
+                    children: [{ type: 'text', value: text.slice(start, end) }],
+                });
+                from = end;
+            });
+            if (from < text.length) parts.push({ type: 'text', value: text.slice(from) });
+            return parts;
+        });
+    };
+    return mark;
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkTableColumns];
+const REMARK_PLUGINS_WITH_BREAKS = [...REMARK_PLUGINS, remarkLineBreaks];
 
 /**
  * What a `pre` needs to decide whether it is a host's block, and to draw it.
@@ -149,33 +187,82 @@ const Pre = ({
     );
 };
 
+/** The words of an element, without its code, for {@link estimateDirection}. */
+function prose(node: HastNode | undefined): string {
+    if (!node || node.tagName === 'code') return '';
+    if (node.type === 'text') return node.value ?? '';
+    return (node.children ?? []).map(prose).join(' ');
+}
+
+/** Inside a list, whose direction everything in it follows. */
+const InList = createContext(false);
+
 /**
- * A block of text in its own direction (2026-10-18). The answer's container is
- * `dir="auto"` as a whole, so an answer that opens in English stayed
- * left-to-right throughout — an Arabic paragraph, list item or cell in it
- * read with its punctuation on the wrong side. Each block now resolves its
- * own direction from its first strong letter, as a paragraph of a mixed
- * document does in a word processor. Code is not prose and keeps `ltr`
+ * A block of text in its own direction (2026-10-18; by its words since
+ * 2026-12-23, `estimateDirection`), as a paragraph of a mixed document has in a
+ * word processor: an English paragraph of an Arabic answer keeps its
+ * punctuation where it belongs. A block with no word of its own — a cell with
+ * a number — follows what it stands in. Code is not prose and keeps `ltr`
  * (MessageBubble.css).
  */
-function ownDirection<Tag extends 'p' | 'li' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'td' | 'th' | 'blockquote'>(tag: Tag) {
-    const Block = ({ node: _node, ...rest }: React.ComponentPropsWithoutRef<Tag> & ExtraProps) =>
-        React.createElement(tag, { dir: 'auto', ...rest });
+function ownDirection<Tag extends 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'td' | 'th' | 'blockquote'>(tag: Tag) {
+    const Block = ({ node, ...rest }: React.ComponentPropsWithoutRef<Tag> & ExtraProps) => {
+        const inList = useContext(InList);
+        return React.createElement(tag, { dir: inList ? undefined : estimateDirection(prose(node as HastNode)), ...rest });
+    };
     Block.displayName = `Markdown_${tag}`;
     return Block;
 }
+
+/**
+ * A list in one direction, by the words of all its items (2026-12-23), and
+ * everything in it with it: its markers stand on one side. Each item had its
+ * own until then, and a list whose items open with a name here and an Arabic
+ * word there had markers on both.
+ */
+function ownDirectionList<Tag extends 'ul' | 'ol'>(tag: Tag) {
+    const List = ({ node, ...rest }: React.ComponentPropsWithoutRef<Tag> & ExtraProps) => {
+        const nested = useContext(InList);
+        const list = React.createElement(tag, { dir: nested ? undefined : estimateDirection(prose(node as HastNode)), ...rest });
+        return nested ? list : <InList.Provider value>{list}</InList.Provider>;
+    };
+    List.displayName = `Markdown_${tag}`;
+    return List;
+}
+
+/** What a line of a table inside a quote or a list opens with, before its row. */
+const QUOTE_OR_INDENT = /^[\s>]+/;
+
+/** A table in one direction, by its words, with its buttons and the markdown they copy. */
+const Table = ({ node: element, children }: React.ComponentPropsWithoutRef<'table'> & ExtraProps) => {
+    const scope = useContext(BlockScope);
+    const inList = useContext(InList);
+    const node = element as HastNode | undefined;
+    const source = (scope?.source ?? '')
+        .slice(node?.position?.start?.offset ?? 0, node?.position?.end?.offset)
+        .split(/\r?\n/)
+        .map(line => line.replace(QUOTE_OR_INDENT, ''))
+        .join('\n');
+    return (
+        <MarkdownTable dir={inList ? undefined : estimateDirection(prose(node))} source={source}>
+            {children}
+        </MarkdownTable>
+    );
+};
 
 /** Never recreated — see {@link BlockScopeValue}. */
 const COMPONENTS: Components = {
     pre: Pre,
     p: ownDirection('p'),
-    li: ownDirection('li'),
+    ul: ownDirectionList('ul'),
+    ol: ownDirectionList('ol'),
     h1: ownDirection('h1'),
     h2: ownDirection('h2'),
     h3: ownDirection('h3'),
     h4: ownDirection('h4'),
     h5: ownDirection('h5'),
     h6: ownDirection('h6'),
+    table: Table,
     td: ownDirection('td'),
     th: ownDirection('th'),
     blockquote: ownDirection('blockquote'),
@@ -216,6 +303,8 @@ export interface MarkdownContentProps {
      * `false`. Since 4.6.
      */
     breaks?: boolean;
+    /** Mark this skill's `/name` wherever the text has it: the skill a user's own message ran. Since 5.1. */
+    skill?: string | null;
 }
 
 /**
@@ -225,7 +314,7 @@ export interface MarkdownContentProps {
  *
  * Every answer in the transcript goes through it, and a host can use it for
  * the same rendering elsewhere — a print view of one answer, say. It draws the
- * markdown alone; wrap it in `.cb-markdown-content` (and `dir="auto"`) for the
+ * markdown alone; wrap it in `.cb-markdown-content` (and `dir={estimateDirection(content)}`) for the
  * transcript's typography. Outside a provider it has no renderers, so fences
  * stay code.
  */
@@ -239,6 +328,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
     getMessageSource,
     blocks = true,
     breaks = false,
+    skill = null,
 }) => {
     const { blockRenderers: configured } = useMarkdownConfig();
     const blockRenderers = blocks ? configured : NO_RENDERERS;
@@ -257,6 +347,12 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
         }),
     }), [format]);
     const activeConversationId = useActiveConversationId();
+    const remarkPlugins = useMemo((): React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] => {
+        const plugins = breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS;
+        if (!skill) return plugins;
+        const title = formatLabel(format.labels.chosenSkill, { name: skill });
+        return [...plugins, [remarkSkillMention, { name: skill, title }]];
+    }, [breaks, skill, format]);
 
     // A stable reader of the latest content, so a block (memoised on its
     // props) is not re-rendered just because the text after it grew.
@@ -282,7 +378,7 @@ export const MarkdownContent: React.FC<MarkdownContentProps> = ({
     return (
         <BlockScope.Provider value={scope}>
             <ReactMarkdown
-                remarkPlugins={breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS}
+                remarkPlugins={remarkPlugins}
                 remarkRehypeOptions={remarkRehypeOptions}
                 components={COMPONENTS}
             >

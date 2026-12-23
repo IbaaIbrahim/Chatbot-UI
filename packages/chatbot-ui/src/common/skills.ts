@@ -9,11 +9,11 @@
  * administration never goes from the browser to the platform), and every turn
  * still goes to the Gateway.
  *
- * A chosen skill is sent twice over, on purpose: as the job's `invoked_skill`,
- * which the platform loads before the model's first step, and as the message's
- * own `/name` prefix, which the platform strips from the skill's arguments and
- * which still invokes the skill where `invoked_skill` is not read. Pure and
- * free of I/O.
+ * A chosen skill is text: `/name` where the user put it, anywhere in the
+ * message. The message is sent as written, with the name beside it as the job's
+ * `invoked_skill`, which the platform loads before the model's first step. The
+ * platform reads a `/name` by itself only at the very start of a message, so
+ * for one further in, `invoked_skill` is what runs it. Pure and free of I/O.
  */
 import type { ConversationJob } from '../api/types';
 
@@ -105,61 +105,112 @@ export function filterSkills(skills: readonly ChatSkill[], query: string): ChatS
     return [...startsWith, ...nameHolds, ...descriptionHolds];
 }
 
-/** The `/` token being typed at the start of the composer: what follows the `/`, up to the first space. */
+/** The `/` token being typed: from its `/` to the caret. */
 export interface SlashToken {
+    /** What follows the `/`, up to the caret. */
     query: string;
-    /** Where the token ends in the text: the arguments start after it. */
+    /** Where the `/` is. */
+    start: number;
+    /** The caret: what is after it is not part of the token. */
     end: number;
 }
 
 /**
- * The `/` token the caret is in, or `null`: the text must start with `/`, and
- * the caret must not be past the token's end — a user writing the arguments
- * after a typed name is no longer choosing a skill.
+ * The `/` token the caret is at the end of, or `null`. The `/` must open the
+ * text or follow whitespace, so one inside a word (`and/or`), a URL or a path
+ * (`src/app`) is text, and so is a second `/` after it (`/etc/hosts`, `//`) —
+ * except past a colon, where a server's skill named by its URI has its own
+ * (`<server>:skill://…`).
  */
 export function slashTokenAt(text: string, caret: number): SlashToken | null {
-    if (!text.startsWith('/')) return null;
-    const space = text.search(/\s/);
-    const end = space === -1 ? text.length : space;
-    if (caret < 1 || caret > end) return null;
-    return { query: text.slice(1, end), end };
+    let start = caret;
+    while (start > 0 && !/\s/.test(text.charAt(start - 1))) start -= 1;
+    if (start === caret || text.charAt(start) !== '/') return null;
+    const query = text.slice(start + 1, caret);
+    const slash = query.indexOf('/');
+    if (slash !== -1 && !query.slice(0, slash).includes(':')) return null;
+    return { query, start, end: caret };
+}
+
+/** A text, and where the caret goes in it. */
+export interface TextEdit {
+    text: string;
+    caret: number;
 }
 
 /**
- * The skill a typed `/name` at the start of the text names, or `null`:
- * the longest name that the text starts with, followed by a space or the end
- * — `/build-checklist-v2` is not `/build-checklist`.
+ * The text with a `/` typed at `caret`, for the composer's own button: a space
+ * goes before it where it would otherwise join a word and be read as text.
  */
-export function typedSkill(text: string, skills: readonly ChatSkill[]): ChatSkill | null {
-    if (!text.startsWith('/')) return null;
-    let best: ChatSkill | null = null;
-    for (const skill of skills) {
-        const prefix = `/${skill.name}`;
-        if (!text.startsWith(prefix)) continue;
-        const next = text.charAt(prefix.length);
-        if (next && !/\s/.test(next)) continue;
-        if (!best || skill.name.length > best.name.length) best = skill;
-    }
-    return best;
+export function insertSlash(text: string, caret: number): TextEdit {
+    const before = text.slice(0, caret);
+    const gap = before && !/\s$/.test(before) ? ' ' : '';
+    return { text: `${before}${gap}/${text.slice(caret)}`, caret: caret + gap.length + 1 };
 }
 
-/** The message sent for a chosen skill: `/name`, then its arguments when there are any. */
+/**
+ * The text with `/name` in place of the token, everything around it kept, and
+ * the caret after the space that follows it. The rest of a word the caret was
+ * inside goes with the token only when it spells the same name
+ * (`/bui|ld-check`); a word the `/` was typed against stays (`/|forklifts`).
+ */
+export function insertSkill(text: string, token: SlashToken, name: string): TextEdit {
+    const restOfWord = /^\S*/.exec(text.slice(token.end))?.[0] ?? '';
+    const spellsName = name.startsWith(token.query + restOfWord);
+    const after = text.slice(token.end + (spellsName ? restOfWord.length : 0));
+    const before = text.slice(0, token.start);
+    return {
+        text: `${before}/${name}${after.startsWith(' ') ? '' : ' '}${after}`,
+        caret: before.length + name.length + 2,
+    };
+}
+
+/** A skill's `/name` in a text: the skill, and where the `/` starts and the name ends. */
+export interface SkillMention {
+    skill: ChatSkill;
+    start: number;
+    end: number;
+}
+
+/** What may follow a name and not be part of it: the sentence's own punctuation. */
+const TRAILING_PUNCTUATION = /^[.,;:!?…)\]}'"»”’،؛؟。、]*$/;
+
+/**
+ * Every `/name` in the text that names one of `skills`, in the text's order:
+ * at its start or after whitespace, and the whole word but for punctuation
+ * after it — `/build-checklist-v2` is not `/build-checklist`, and
+ * `/etc/hosts` is not `/etc`.
+ */
+export function skillMentions(text: string, skills: readonly ChatSkill[]): SkillMention[] {
+    const mentions: SkillMention[] = [];
+    for (const word of text.matchAll(/(^|\s)\/(\S+)/g)) {
+        let best: ChatSkill | null = null;
+        for (const skill of skills) {
+            if (!word[2].startsWith(skill.name)) continue;
+            if (!TRAILING_PUNCTUATION.test(word[2].slice(skill.name.length))) continue;
+            if (!best || skill.name.length > best.name.length) best = skill;
+        }
+        if (!best) continue;
+        const start = (word.index ?? 0) + word[1].length;
+        mentions.push({ skill: best, start, end: start + 1 + best.name.length });
+    }
+    return mentions;
+}
+
+/**
+ * The skill a message runs, or `null`: one skill runs per message, so of
+ * several `/name`s it is the one picked last (`picked`), while the text still
+ * has it, and otherwise the first.
+ */
+export function skillToInvoke(mentions: readonly SkillMention[], picked: string | null): ChatSkill | null {
+    const named = mentions.find(mention => mention.skill.name === picked) ?? mentions[0];
+    return named?.skill ?? null;
+}
+
+/** A message for a chosen skill, for a host that sends one itself: `/name`, then its arguments when there are any. */
 export function skillPrompt(name: string, args: string): string {
     const trimmed = args.trim();
     return trimmed ? `/${name} ${trimmed}` : `/${name}`;
-}
-
-/**
- * A message's text without the `/name` of the skill it invoked, for drawing
- * the skill as a chip beside it. Text that does not start with that name is
- * returned as it is.
- */
-export function withoutSkillPrefix(content: string, name: string): string {
-    const prefix = `/${name}`;
-    if (!content.startsWith(prefix)) return content;
-    const next = content.charAt(prefix.length);
-    if (next && !/\s/.test(next)) return content;
-    return content.slice(prefix.length).trimStart();
 }
 
 /**

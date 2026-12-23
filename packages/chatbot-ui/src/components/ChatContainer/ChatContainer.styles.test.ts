@@ -477,7 +477,7 @@ describe('the chat frame and its inner layout name no physical side', () => {
         expect(physicalDeclarations(read(path))).toEqual([]);
     });
 
-    it("MessageBubble.css: only the markdown rules its direction-aware block re-declares, and the user bubble's corner and the answer's flush side, mirrored by the chat's direction", () => {
+    it("MessageBubble.css: only the user bubble's corner and the answer's flush side, mirrored by the chat's direction", () => {
         expect(physicalDeclarations(read('../MessageBubble/MessageBubble.css'))).toEqual([
             '.cb-message-bubble.user { border-top-right-radius: 4px }',
             '.cb-dir-rtl .cb-message-bubble.user { border-top-right-radius: var(--cb-radius-lg) }',
@@ -485,12 +485,6 @@ describe('the chat frame and its inner layout name no physical side', () => {
             '.cb-message-bubble.assistant { padding-left: 0 }',
             '.cb-dir-rtl .cb-message-bubble.assistant { padding-left: var(--cb-space-4) }',
             '.cb-dir-rtl .cb-message-bubble.assistant { padding-right: 0 }',
-            '.cb-markdown-content ul, .cb-markdown-content ol { padding-left: 1.5em }',
-            '.cb-markdown-content blockquote { border-left: 3px solid var(--cb-accent-primary) }',
-            '.cb-markdown-content blockquote { padding: 0.25em 0 0.25em 1em }',
-            '.cb-markdown-content blockquote { border-left: 0 }',
-            '.cb-markdown-content blockquote { padding-left: 0 }',
-            '.cb-markdown-content ul, .cb-markdown-content ol { padding-left: 0 }',
         ]);
     });
 });

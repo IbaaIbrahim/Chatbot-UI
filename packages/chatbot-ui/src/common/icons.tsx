@@ -54,16 +54,28 @@ export interface ChatIcons {
     mic: React.ReactNode;
     send: React.ReactNode;
     stop: React.ReactNode;
-    /** The composer's `/` button and a chosen skill's chip. Since 5.1. */
+    /** The composer menu's "Skills". Since 5.1. */
     skills: React.ReactNode;
+    /** The composer menu's "Add files or photos". Since 5.1. */
+    addFiles: React.ReactNode;
+    /** The composer menu's "Connections": the MCP servers. Since 5.1. */
+    mcpServers: React.ReactNode;
+    /** Trails an entry that opens the host's settings. Drawn pointing right; mirrored right to left. Since 5.1. */
+    openSettings: React.ReactNode;
+    /** Trails an entry that opens a list beside it. Drawn pointing right; mirrored right to left. Since 5.1. */
+    submenu: React.ReactNode;
     scrollDown: React.ReactNode;
     /** The header's "Conversation files" button. */
     files: React.ReactNode;
     /** The sidebar's "Artifacts" entry. */
     artifacts: React.ReactNode;
     download: React.ReactNode;
-    /** A rich block's "Expand". */
+    /** "Expand", on a rich block and a table. */
     expand: React.ReactNode;
+    /** A table's "Maximize width". Since 5.1. */
+    maximizeWidth: React.ReactNode;
+    /** A table's "Restore width". Since 5.1. */
+    restoreWidth: React.ReactNode;
     /** "Open conversation", on an artifact. */
     openConversation: React.ReactNode;
     /**
@@ -319,6 +331,29 @@ export const DEFAULT_ICONS: ChatIcons = {
             <line x1="14.5" y1="7" x2="9.5" y2="17" />
         </svg>
     ),
+    addFiles: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
+            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+        </svg>
+    ),
+    mcpServers: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
+            <path d="M9 2v5M15 2v5" />
+            <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+            <path d="M12 17v5" />
+        </svg>
+    ),
+    openSettings: (
+        <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
+            <path d="M7 17 17 7" />
+            <path d="M8 7h9v9" />
+        </svg>
+    ),
+    submenu: (
+        <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
+            <path d="m9 18 6-6-6-6" />
+        </svg>
+    ),
     scrollDown: (
         <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
             <path d="M12 5v14M19 12l-7 7-7-7" />
@@ -351,6 +386,21 @@ export const DEFAULT_ICONS: ChatIcons = {
             <polyline points="9 21 3 21 3 15" />
             <line x1="21" y1="3" x2="14" y2="10" />
             <line x1="3" y1="21" x2="10" y2="14" />
+        </svg>
+    ),
+    maximizeWidth: (
+        <svg width="15" height="15" viewBox="0 0 24 24" {...stroke}>
+            <polyline points="6 8 2 12 6 16" />
+            <polyline points="18 8 22 12 18 16" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+        </svg>
+    ),
+    restoreWidth: (
+        <svg width="15" height="15" viewBox="0 0 24 24" {...stroke}>
+            <polyline points="5 8 9 12 5 16" />
+            <polyline points="19 8 15 12 19 16" />
+            <line x1="1" y1="12" x2="9" y2="12" />
+            <line x1="15" y1="12" x2="23" y2="12" />
         </svg>
     ),
     openConversation: (

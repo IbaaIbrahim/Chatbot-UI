@@ -13,6 +13,7 @@ import {
 import { useStableId } from '../../common/useStableId';
 import { useAuthenticatedFetch, useIcons, useLabels } from '../../store/hooks';
 import { AttachmentViewerModal, inferContentType, type Attachment } from '../AttachmentViewer/AttachmentViewer';
+import { estimateDirection } from '../../common/direction';
 
 const { useEffect, useLayoutEffect, useRef, useState } = React;
 
@@ -205,7 +206,7 @@ export const FilesHeader: React.FC<{
                 end of the row, away from its icon — and on the box that
                 cuts it short, so a long title loses its end, not its
                 start (Files.css, "The header"). */}
-            <span className="cb-files-title-text" dir="auto">{title}</span>
+            <span className="cb-files-title-text" dir={estimateDirection(title)}>{title}</span>
         </h2>
     );
     return (
@@ -570,7 +571,7 @@ export const ListRow: React.FC<{
         <>
             {picture}
             <span className="cb-file-text">
-                <span className="cb-file-title" dir="auto">{title}</span>
+                <span className="cb-file-title" dir={estimateDirection(title)}>{title}</span>
                 <span className="cb-file-meta">
                     {mark && <SavedMark state={mark} />}
                     {/* "Spreadsheet · Generated · 5 minutes ago · 2.0 KB": each part
