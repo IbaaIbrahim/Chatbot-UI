@@ -21,29 +21,64 @@
     gap: var(--cb-space-2);
 }
 
-/* The chosen skill's chip, above the text that is its arguments (5.1). */
-.cb-composer-skill {
-    display: flex;
+/* The text field, over the same text unseen (ComposerHighlights, 5.1): the
+ * marks behind a chosen skill's name are drawn by the text underneath. */
+.cb-composer-text {
+    position: relative;
     min-width: 0;
-    padding-inline: 4px;
+}
+
+/* Everything that decides where a letter falls, shared by both, so each letter
+ * of the one lies under the other's. */
+.cb-composer-textarea,
+.cb-composer-highlights {
+    box-sizing: border-box;
+    padding: 8px 4px;
+    border: none;
+    font-family: inherit;
+    font-size: var(--cb-text-base);
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1.5;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-align: start;
+    text-indent: 0;
+    text-transform: none;
+}
+
+.cb-composer-highlights {
+    position: absolute;
+    /* Composer.tsx sets the sides, short of the field's scrollbar. */
+    inset: 0;
+    overflow: hidden;
+    color: transparent;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    pointer-events: none;
+}
+
+/* After the `/`, taking no room in the text. */
+.cb-composer-hint {
+    position: absolute;
+    white-space: nowrap;
+    color: var(--cb-text-tertiary);
 }
 
 .cb-composer-textarea {
+    display: block;
+    /* Over the text behind it. */
+    position: relative;
+    margin: 0;
     background: transparent;
-    border: none;
     color: var(--cb-text-primary);
     resize: none;
-    font-family: inherit;
-    font-size: var(--cb-text-base);
-    line-height: 1.5;
-    padding: 8px 4px;
     /* Suppressed here and restored on :focus-visible below. Removing the
        ring outright leaves a keyboard user with no idea where they are. */
     outline: none;
     min-height: 44px;
     max-height: 180px;
     width: 100%;
-    box-sizing: border-box;
     transition: background-color 0.2s;
 }
 
@@ -405,7 +440,6 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
         "notices notices notices"
-        "skill skill skill"
         "left text right";
     align-items: end;
     /* No row gap: the notices row is empty most of the time, and a gap above
@@ -417,7 +451,6 @@
 .cb-composer--compact.cb-composer--multiline .cb-composer-upper {
     grid-template-areas:
         "notices notices notices"
-        "skill skill skill"
         "text text text"
         "left . right";
 }
@@ -427,21 +460,26 @@
     padding: 2px var(--cb-space-1) var(--cb-space-2);
 }
 
-/* Its own row, empty and taking no room without a chosen skill. */
-.cb-composer--compact .cb-composer-skill {
-    grid-area: skill;
-    padding: 2px var(--cb-space-1) var(--cb-space-1);
+.cb-composer--compact .cb-composer-text {
+    grid-area: text;
 }
 
-.cb-composer--compact .cb-composer-textarea {
-    grid-area: text;
-    min-height: 32px;
+.cb-composer--compact .cb-composer-textarea,
+.cb-composer--compact .cb-composer-highlights {
     padding: 5px 6px;
     line-height: 22px;
 }
 
-.cb-composer--compact.cb-composer--multiline .cb-composer-textarea {
+.cb-composer--compact .cb-composer-textarea {
+    min-height: 32px;
+}
+
+.cb-composer--compact.cb-composer--multiline .cb-composer-text {
     margin-bottom: var(--cb-space-1);
+}
+
+.cb-composer--compact.cb-composer--multiline .cb-composer-textarea,
+.cb-composer--compact.cb-composer--multiline .cb-composer-highlights {
     padding: 2px var(--cb-space-2) 0;
 }
 

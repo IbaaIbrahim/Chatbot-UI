@@ -1,9 +1,12 @@
 import React from 'react';
+import '../Menu/Menu.css';
 import './SkillPicker.css';
+import { readDirection } from '../../common/direction';
 import { formatLabel } from '../../common/labels';
+import { findClippingAncestor, menuBounds } from '../../common/menuRoom';
 import type { ChatSkill } from '../../common/skills';
 import type { SkillsStatus } from '../../store/types';
-import { useLabels } from '../../store/hooks';
+import { useIcons, useLabels } from '../../store/hooks';
 
 /**
  * One row the picker's keyboard moves through: a skill, or one of the two
@@ -18,6 +21,8 @@ export type SkillPickerEntry =
 export interface SkillPickerProps {
     /** The listbox's id: the composer's text field names it in `aria-controls`. */
     id: string;
+    /** The `/` being typed, which the picker opens at. */
+    anchorRef: React.RefObject<HTMLElement>;
     /** Every row, in the order the arrows move through them: the user's own skills, the system's, the actions. */
     entries: SkillPickerEntry[];
     activeIndex: number;
@@ -32,37 +37,61 @@ export interface SkillPickerProps {
     onHover: (index: number) => void;
 }
 
-/** Room left between the picker's top and the edge that clips it. */
-const EDGE_GAP_PX = 8;
+/** Between the picker and the line of text it opens at. */
+const LINE_GAP_PX = 6;
 
-/** A floor for a chat too short to hold a real list: a couple of rows beat none. */
-const MIN_HEIGHT_PX = 120;
+/** The picker's greatest height, where there is room for it. */
+const MAX_HEIGHT_PX = 320;
+
+/** Less room than this above the line, and the picker opens below it when there is more there. */
+const ENOUGH_ROOM_PX = 160;
 
 /**
- * The nearest ancestor that hides its overflow: the box the picker must fit
- * in. Found by looking, not by class name — the chat's three modes and a
- * host's own layout clip at different boxes.
+ * Puts the panel at the anchor: above its line — the composer is at the foot
+ * of the chat — or below where there is more room, starting at the `/` and
+ * moved back as far as it must to stay inside the composer's box.
  */
-function findClippingAncestor(element: HTMLElement): HTMLElement | null {
-    let current = element.parentElement;
-    while (current && current !== document.body) {
-        if (window.getComputedStyle(current).overflowY !== 'visible') return current;
-        current = current.parentElement;
-    }
-    return null;
+function placePanel(panel: HTMLElement, anchor: HTMLElement): void {
+    const box = panel.offsetParent;
+    if (!(box instanceof HTMLElement)) return;
+    const frame = box.getBoundingClientRect();
+    const line = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
+    // A line scrolled out of the text field is off the box, which the picker stays with.
+    const lineTop = Math.min(Math.max(line.top, frame.top), frame.bottom);
+    const lineBottom = Math.min(Math.max(line.bottom, frame.top), frame.bottom);
+    const bounds = menuBounds(box);
+    const above = lineTop - LINE_GAP_PX - bounds.top;
+    const below = bounds.bottom - lineBottom - LINE_GAP_PX;
+    const opensUp = above >= ENOUGH_ROOM_PX || above >= below;
+
+    // Inside the box's border, which absolute positions are measured from.
+    const originX = frame.left + box.clientLeft;
+    const originY = frame.top + box.clientTop;
+    const width = panel.offsetWidth;
+    const start = readDirection(anchor) === 'rtl' ? line.right - width : line.left;
+    const left = Math.max(0, Math.min(start - originX, box.clientWidth - width));
+
+    panel.style.left = `${left}px`;
+    panel.style.maxHeight = `${Math.min(MAX_HEIGHT_PX, Math.max(opensUp ? above : below, 0))}px`;
+    panel.style.top = opensUp ? 'auto' : `${lineBottom + LINE_GAP_PX - originY}px`;
+    panel.style.bottom = opensUp ? `${originY + box.clientHeight - lineTop + LINE_GAP_PX}px` : 'auto';
 }
 
 /**
- * The composer's skill picker (since 5.1): a list above the composer, or a
- * sheet across it in a narrow chat (520px or less, a container query).
+ * The composer's skill picker (since 5.1): a compact menu at the `/` being
+ * typed, one line per skill.
  *
  * The composer owns everything but the drawing: which rows there are, which
  * one is active, what choosing one does. Focus never leaves the composer's
  * text field, which names this list and its active row (`aria-controls`,
  * `aria-activedescendant`), so a press on a row must not take focus either.
+ *
+ * Render it after the text field and inside the composer's box: it is placed
+ * against the nearest positioned ancestor once the `/` has been drawn.
  */
 export const SkillPicker: React.FC<SkillPickerProps> = ({
     id,
+    anchorRef,
     entries,
     activeIndex,
     query,
@@ -73,29 +102,36 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
     onHover,
 }) => {
     const labels = useLabels();
+    const icons = useIcons();
     const panelRef = React.useRef<HTMLDivElement>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
 
-    // Cap the list at the room between the composer and the top of the box
-    // that clips it: a viewport-relative ceiling is taller than a floating
-    // chat, and the excess is clipped rather than scrolled.
-    React.useLayoutEffect(() => {
-        const panel = panelRef.current;
-        const anchor = panel?.parentElement;
-        if (!panel || !anchor || typeof window === 'undefined') return undefined;
-        const clip = findClippingAncestor(anchor);
-        const applyAvailableHeight = () => {
-            const clipTop = clip?.getBoundingClientRect().top ?? 0;
-            const available = anchor.getBoundingClientRect().bottom - clipTop - EDGE_GAP_PX;
-            panel.style.setProperty('--cb-skill-picker-available-height', `${Math.max(available, MIN_HEIGHT_PX)}px`);
-        };
-        applyAvailableHeight();
-        if (typeof ResizeObserver === 'undefined') return undefined;
-        const observer = new ResizeObserver(applyAvailableHeight);
+    const place = React.useCallback(() => {
+        if (panelRef.current && anchorRef.current) placePanel(panelRef.current, anchorRef.current);
+    }, [anchorRef]);
+
+    // After every render: the text around the `/` may have moved it.
+    React.useLayoutEffect(place);
+
+    // As the text scrolls in its field.
+    React.useEffect(() => {
+        const box = panelRef.current?.offsetParent;
+        if (!box) return undefined;
+        // Captured: a scroll does not bubble.
+        box.addEventListener('scroll', place, true);
+        return () => box.removeEventListener('scroll', place, true);
+    }, [place]);
+
+    // And as the composer grows with its text, or the chat changes size.
+    React.useEffect(() => {
+        const box = panelRef.current?.offsetParent;
+        if (!(box instanceof HTMLElement) || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(place);
+        observer.observe(box);
+        const clip = findClippingAncestor(box);
         if (clip) observer.observe(clip);
-        if (anchor.parentElement) observer.observe(anchor.parentElement);
         return () => observer.disconnect();
-    }, []);
+    }, [place]);
 
     // The active row stays in sight as the arrows move.
     React.useEffect(() => {
@@ -108,32 +144,33 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
         const common = {
             id: optionId(index),
             role: 'option' as const,
+            className: `cb-menu-item${active ? ' is-active' : ''}`,
             'aria-selected': active,
             'data-index': index,
-            onMouseEnter: () => onHover(index),
+            // Not `mouseenter`: a list that scrolls under a still pointer as
+            // the arrows move would take the highlight back.
+            onMouseMove: () => { if (!active) onHover(index); },
             onClick: () => onActivate(index),
         };
         if (entry.kind === 'skill') {
             const { skill } = entry;
             return (
-                <div key={`skill:${skill.name}`} {...common} className={`cb-skill-option${active ? ' is-active' : ''}`}>
-                    <span className="cb-skill-option-name cb-bidi" dir="auto">{`/${skill.name}`}</span>
+                <div key={`skill:${skill.name}`} {...common} title={skill.description ?? undefined}>
+                    <span className="cb-skill-option-name cb-bidi" dir="auto">{skill.name}</span>
                     {skill.description && (
-                        <span className="cb-skill-option-desc cb-bidi" dir="auto" title={skill.description}>
-                            {skill.description}
-                        </span>
+                        <span className="cb-skill-option-desc cb-bidi" dir="auto">{skill.description}</span>
                     )}
                 </div>
             );
         }
-        const text = entry.kind === 'retry' ? labels.retrySkills : labels.manageSkills;
         return (
-            <div
-                key={entry.kind}
-                {...common}
-                className={`cb-skill-option cb-skill-option--action${active ? ' is-active' : ''}`}
-            >
-                <span className="cb-skill-option-name">{text}</span>
+            <div key={entry.kind} {...common}>
+                <span className="cb-menu-item-label">
+                    {entry.kind === 'retry' ? labels.retrySkills : labels.manageSkills}
+                </span>
+                {entry.kind === 'manage' && (
+                    <span className="cb-menu-item-icon is-trailing is-directional" aria-hidden>{icons.openSettings}</span>
+                )}
             </div>
         );
     };
@@ -143,10 +180,9 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
     const mine = indexed.filter(row => row.entry.kind === 'skill' && row.entry.skill.source === 'mine');
     const system = indexed.filter(row => row.entry.kind === 'skill' && row.entry.skill.source !== 'mine');
     const actions = indexed.filter(row => row.entry.kind !== 'skill');
-    const shownSkills = mine.length + system.length;
 
     let notice: string | null = null;
-    if (shownSkills === 0) {
+    if (mine.length + system.length === 0) {
         if (status === 'failed' && !hasSkills) notice = labels.skillsLoadFailed;
         else if ((status === 'loading' || status === 'idle') && !hasSkills) notice = labels.loadingSkills;
         else if (!hasSkills) notice = labels.noSkills;
@@ -154,27 +190,22 @@ export const SkillPicker: React.FC<SkillPickerProps> = ({
     }
 
     const group = (rows: typeof indexed, headingKey: 'mine' | 'system', heading: string) => rows.length > 0 && (
-        <div role="group" aria-labelledby={`${id}-${headingKey}`} className="cb-skill-group">
-            <div id={`${id}-${headingKey}`} className="cb-skill-group-heading">{heading}</div>
+        <div role="group" aria-labelledby={`${id}-${headingKey}`}>
+            <div id={`${id}-${headingKey}`} className="cb-menu-heading">{heading}</div>
             {rows.map(row => option(row.entry, row.index))}
         </div>
     );
 
     return (
-        <div className="cb-skill-picker-layer">
-            {/* A press here must not blur the composer's text field, which
-                closes the picker; a click still chooses the row. */}
-            <div ref={panelRef} className="cb-skill-picker" onMouseDown={event => event.preventDefault()}>
-                {notice && <div className="cb-skill-picker-notice cb-bidi" dir="auto" role="status">{notice}</div>}
-                <div ref={listRef} id={id} role="listbox" aria-label={labels.skillPicker} className="cb-skill-picker-list">
-                    {group(mine, 'mine', labels.mySkills)}
-                    {group(system, 'system', labels.systemSkills)}
-                    {actions.length > 0 && (
-                        <div role="group" className="cb-skill-group cb-skill-group--actions">
-                            {actions.map(row => option(row.entry, row.index))}
-                        </div>
-                    )}
-                </div>
+        // A press here must not blur the composer's text field, which closes
+        // the picker; a click still chooses the row.
+        <div ref={panelRef} className="cb-menu cb-skill-picker" onMouseDown={event => event.preventDefault()}>
+            {notice && <div className="cb-menu-notice cb-bidi" dir="auto" role="status">{notice}</div>}
+            <div ref={listRef} id={id} role="listbox" aria-label={labels.skillPicker} className="cb-menu-scroll">
+                {group(mine, 'mine', labels.mySkills)}
+                {group(system, 'system', labels.systemSkills)}
+                {actions.length > 0 && <div className="cb-menu-separator" role="presentation" />}
+                {actions.map(row => option(row.entry, row.index))}
             </div>
         </div>
     );

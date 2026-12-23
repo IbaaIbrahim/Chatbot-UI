@@ -205,7 +205,9 @@ describe('text in its own direction (dir="auto")', () => {
 
         expect(greeting(page).getAttribute('dir')).toBe('auto');
         expect(page.querySelector('.cb-suggestion-text')?.getAttribute('dir')).toBe('auto');
-        expect(composer(page)?.getAttribute('dir')).toBe('auto');
+        // Empty, it is the chat's; the words typed then say
+        // (`writtenDirection`, SkillPicker.test.tsx).
+        expect(composer(page)?.hasAttribute('dir')).toBe(false);
         // Aligned as the chat is, not by its own direction.
         expect(greeting(page).classList.contains('cb-bidi')).toBe(true);
     });

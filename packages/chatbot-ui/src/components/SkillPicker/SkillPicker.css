@@ -1,149 +1,47 @@
-/* The composer's skill picker (5.1).
- *
- * A list above the composer's box, at its start, or — in a narrow chat (the
- * floating card, a docked panel: 520px or less) — a sheet across the whole
- * box, docked to it, with taller rows. The layer is the container the query
- * reads: it spans the composer's box, so the picker sizes itself by the chat
- * and not by the window. Tokens only. Rows follow the page's direction; names
- * and descriptions their own text (`dir="auto"`). */
-
-.cb-skill-picker-layer {
-    position: absolute;
-    bottom: 100%;
-    inset-inline: 0;
-    z-index: 1000;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    /* Only the picker takes clicks: the layer spans the box's width. */
-    pointer-events: none;
-    container: cb-skills / inline-size;
-}
+/* The composer's skill picker (5.1): a menu (../Menu/Menu.css) at the `/`
+ * being typed. SkillPicker.tsx places it by measuring and sets its position
+ * and its greatest height; until it has, it is not shown. */
 
 .cb-skill-picker {
-    pointer-events: auto;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    width: min(360px, 100%);
-    /* The smaller wins: a list that does not swallow a tall chat, and the room
-     * actually left above the composer (measured by SkillPicker), without
-     * which the list outgrows a floating chat and its first rows are clipped
-     * beyond reach. */
-    max-height: min(360px, var(--cb-skill-picker-available-height, 360px));
-    margin-bottom: var(--cb-space-2);
-    overflow: hidden;
-    border: 1px solid var(--cb-border-subtle);
-    border-radius: var(--cb-radius-lg);
-    background-color: var(--cb-bg-elevated);
-    box-shadow: var(--cb-shadow-lg);
-    color: var(--cb-text-primary);
-    font-family: var(--cb-font-family);
+    position: absolute;
+    z-index: 1000;
+    width: min(320px, 100%);
+    max-height: 320px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .cb-skill-picker {
-        animation: cb-skill-picker-in 0.15s ease-out;
-    }
-}
-
-@keyframes cb-skill-picker-in {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: none; }
-}
-
-.cb-skill-picker-list {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    /* The wheel stays in the list: past its end it would scroll the transcript. */
-    overscroll-behavior: contain;
-    padding-block: var(--cb-space-1);
-    scrollbar-width: thin;
-    scrollbar-color: var(--cb-border-strong) transparent;
-}
-
-.cb-skill-picker-notice {
-    padding: var(--cb-space-3) var(--cb-space-4);
-    font-size: var(--cb-text-sm);
-    color: var(--cb-text-secondary);
-}
-
-.cb-skill-group + .cb-skill-group {
-    border-top: 1px solid var(--cb-border-subtle);
-    margin-top: var(--cb-space-1);
-    padding-top: var(--cb-space-1);
-}
-
-.cb-skill-group-heading {
-    padding: var(--cb-space-2) var(--cb-space-4) var(--cb-space-1);
-    font-size: var(--cb-text-xs);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--cb-text-tertiary);
-}
-
-.cb-skill-option {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    padding: var(--cb-space-2) var(--cb-space-4);
-    cursor: pointer;
-    transition: background-color var(--cb-transition-fast);
-}
-
-.cb-skill-option.is-active {
-    background-color: var(--cb-surface-hover);
-}
-
+/* One line: the name, then as much of the description as fits. The whole of it
+ * is in the row's tooltip. */
 .cb-skill-option-name {
-    font-size: var(--cb-text-sm);
-    font-weight: 500;
-    color: var(--cb-text-primary);
+    flex: 0 1 auto;
+    max-width: 75%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-/* Two lines at most: a description says when to use the skill, and runs long.
- * The whole of it stays in the DOM and in the tooltip. */
 .cb-skill-option-desc {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    flex: 1 1 0;
+    min-width: 0;
     overflow: hidden;
-    font-size: var(--cb-text-xs);
-    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
     color: var(--cb-text-secondary);
 }
 
-.cb-skill-option--action .cb-skill-option-name {
-    color: var(--cb-accent-primary);
+/* A skill's `/name` in a text: behind the composer's, and in a sent message's.
+ * The shadow widens the tint without moving a letter, which the composer's
+ * needs: it is drawn behind the text field's own words. */
+.cb-skill-mention {
+    border-radius: 3px;
+    background-color: var(--cb-accent-tint-24);
+    box-shadow: 0 0 0 2px var(--cb-accent-tint-24);
+    color: inherit;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
 }
 
-/* A narrow chat: a sheet across the composer's box, docked to it, with rows
- * tall enough for a finger. */
-@container cb-skills (max-width: 520px) {
-    .cb-skill-picker {
-        width: 100%;
-        max-height: min(420px, var(--cb-skill-picker-available-height, 420px));
-        margin-bottom: -1px;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-        box-shadow: var(--cb-shadow-md);
-    }
-
-    .cb-skill-option {
-        min-height: 44px;
-        justify-content: center;
-        padding-block: var(--cb-space-2);
-    }
-}
-
-/* The chosen skill: a chip before the composer's text, and before a sent
- * message's. */
+/* A sent message whose text does not have its skill's name. */
 .cb-skill-chip {
     display: inline-flex;
     align-items: center;
@@ -172,27 +70,4 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-:root .cb-skill-chip-remove {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    padding: 2px;
-    border: none;
-    border-radius: var(--cb-radius-sm);
-    background: transparent;
-    color: var(--cb-text-tertiary);
-    cursor: pointer;
-}
-
-.cb-skill-chip-remove:hover {
-    background-color: var(--cb-surface-hover);
-    color: var(--cb-text-primary);
-}
-
-.cb-skill-chip-remove:focus-visible {
-    outline: 2px solid var(--cb-focus-ring);
-    outline-offset: 1px;
 }

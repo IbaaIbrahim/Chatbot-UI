@@ -23,6 +23,24 @@ export function readDirection(element: Element): TextDirection {
     return marked?.getAttribute('dir') === 'rtl' ? 'rtl' : 'ltr';
 }
 
+/** A `/name` in a text, not a path: a skill's name, which says nothing of the language around it. */
+const SLASH_WORD = /(^|\s)\/[^\s/]*(?=\s|$)/g;
+
+/** The blocks of the scripts written right to left: Hebrew, Arabic and the rest. */
+const RTL_LETTER = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+
+/**
+ * The direction a text is written in, by its first letter as `dir="auto"`
+ * reads it, but for its `/name`s: a skill's name is Latin in every language,
+ * and an Arabic message that starts with one is still Arabic. `undefined` when
+ * no letter says — the text then runs the way the chat does.
+ */
+export function writtenDirection(text: string): TextDirection | undefined {
+    const letter = /\p{L}/u.exec(text.replace(SLASH_WORD, '$1'))?.[0];
+    if (!letter) return undefined;
+    return RTL_LETTER.test(letter) ? 'rtl' : 'ltr';
+}
+
 /** The document's own direction — the best guess before the chat has an element to read. */
 function documentDirection(): TextDirection {
     return typeof document === 'undefined' || !document.documentElement
