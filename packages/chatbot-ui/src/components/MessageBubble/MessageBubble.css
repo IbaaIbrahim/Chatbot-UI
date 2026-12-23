@@ -166,7 +166,8 @@
 .cb-markdown-content ul,
 .cb-markdown-content ol {
     margin: 0 0 0.75em;
-    padding-left: 1.5em;
+    padding: 0;
+    padding-inline-start: 1.5em;
 }
 
 .cb-markdown-content li {
@@ -206,9 +207,11 @@
 }
 
 .cb-markdown-content blockquote {
-    border-left: 3px solid var(--cb-accent-primary);
     margin: 0 0 0.75em;
-    padding: 0.25em 0 0.25em 1em;
+    padding: 0.25em 0;
+    padding-inline-start: var(--cb-space-3);
+    border: none;
+    border-inline-start: 3px solid var(--cb-accent-primary);
     color: var(--cb-text-secondary);
 }
 
@@ -231,6 +234,10 @@
  * eight columns fit, and the columns collapsed to one character a line.
  * `display: block` with `max-content` is GitHub's approach: a small table
  * stays compact, a wide one scrolls on its own and the transcript does not.
+ * It scrolls once its columns are at their least widths, which each has from
+ * its own text (`--cb-column-*`, common/tableColumns.ts, 2026-12-23): down to
+ * their longest words, as a browser would have them, a column of sentences
+ * beside three of short words ran a word to a line.
  * Borders and the header come from the theme's tokens; the white-alpha values
  * they had were invisible in the light theme.
  */
@@ -247,10 +254,19 @@
     border-radius: 6px;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--cb-border-strong) transparent;
 }
 
 .cb-markdown-content th,
 .cb-markdown-content td {
+    box-sizing: border-box;
+    white-space: var(--cb-column-wrap, normal);
+    /* Its text's least width, and the padding on either side of it. */
+    min-width: calc(var(--cb-column-min, 0ch) + 1.5em);
+    /* Long text wraps at a line that still reads well instead of stretching
+       one column across the screen. */
+    max-width: 60ch;
     border-bottom: 1px solid var(--cb-border-subtle);
     border-inline-end: 1px solid var(--cb-border-subtle);
     padding: 0.45em 0.75em;
@@ -262,18 +278,10 @@
     overflow-wrap: break-word;
 }
 
-.cb-markdown-content td {
-    min-width: 6ch;
-    /* Long text wraps inside a readable width instead of stretching one
-       column across the screen. */
-    max-width: 36ch;
-}
-
 .cb-markdown-content th {
     background: var(--cb-bg-tertiary);
     color: var(--cb-text-primary);
     font-weight: 600;
-    white-space: nowrap;
 }
 
 .cb-markdown-content tr > :last-child {
@@ -313,8 +321,8 @@
     margin-bottom: 6px;
 }
 
-/* The skill a user's message was sent with (5.1), at the end like the
- * message itself. */
+/* The skill a user's message was sent with and does not name (5.1), at the end
+ * like the message itself. */
 .cb-message-skill {
     display: flex;
     justify-content: flex-end;
@@ -936,30 +944,6 @@
 .cb-message-bubble {
     margin-bottom: var(--cb-space-2);
     max-width: 100%;
-}
-
-.cb-markdown-content blockquote {
-    border-inline-start: 3px solid var(--cb-accent-primary);
-    border-left: 0;
-    padding-inline-start: var(--cb-space-3);
-    padding-left: 0;
-    margin-inline-start: 0;
-}
-
-.cb-markdown-content ul,
-.cb-markdown-content ol {
-    padding-inline-start: 1.5em;
-    padding-left: 0;
-}
-
-/* An item in another direction than its list (2026-10-18): each item is
-   `dir="auto"` (MarkdownContent), so an Arabic item of an English list reads
-   right-to-left — and its marker, drawn at the item's own start, would hang
-   outside the list's indent on the far side. Inside, it sits with the text.
-   An engine without `:dir()` leaves the marker outside, as before. */
-.cb-markdown-content :is(ul, ol):dir(ltr) > li:dir(rtl),
-.cb-markdown-content :is(ul, ol):dir(rtl) > li:dir(ltr) {
-    list-style-position: inside;
 }
 
 /* A table's cells align with their own content, not with the page. */

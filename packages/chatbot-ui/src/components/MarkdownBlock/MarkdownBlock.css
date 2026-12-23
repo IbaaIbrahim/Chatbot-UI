@@ -93,12 +93,14 @@
     flex-shrink: 0;
 }
 
-.cb-md-block-menu-container {
+/* "popup", not "menu": a theme styles react-select by `[class$="-container"]
+   [class*="-menu"]` (Vuexy does), and drew a box around each entry. */
+.cb-md-block-more-wrap {
     position: relative;
     display: inline-flex;
 }
 
-.cb-md-block-menu {
+.cb-md-block-popup {
     position: absolute;
     top: calc(100% + var(--cb-space-1));
     inset-inline-end: 0;
@@ -116,7 +118,7 @@
     animation: cb-fade-in 0.12s ease-out;
 }
 
-:root .cb-md-block-menu-item {
+:root .cb-md-block-popup-item {
     display: flex;
     align-items: center;
     gap: var(--cb-space-2);
@@ -134,21 +136,21 @@
     transition: var(--cb-transition-state);
 }
 
-:root .cb-md-block-menu-item:hover:not(:disabled) {
+:root .cb-md-block-popup-item:hover:not(:disabled) {
     background-color: var(--cb-surface-hover);
 }
 
-:root .cb-md-block-menu-item:focus-visible {
+:root .cb-md-block-popup-item:focus-visible {
     outline: 2px solid var(--cb-focus-ring);
     outline-offset: -2px;
 }
 
-:root .cb-md-block-menu-item:disabled {
+:root .cb-md-block-popup-item:disabled {
     cursor: default;
     opacity: var(--cb-dim-soft);
 }
 
-.cb-md-block-menu-icon {
+.cb-md-block-popup-icon {
     display: inline-flex;
     flex-shrink: 0;
     color: var(--cb-text-secondary);

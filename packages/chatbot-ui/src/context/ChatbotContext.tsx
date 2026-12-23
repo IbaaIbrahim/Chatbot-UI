@@ -14,8 +14,10 @@ import { isClientTool } from '../common/toolConfig';
 import type { ToolConfig } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
 import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
-import type { SkillsAdapter, SkillsStatus, StandingContextService } from '../store/types';
+import type { McpServersAdapter, SkillsAdapter, StandingContextService } from '../store/types';
 import { pickableSkills, type ChatSkill } from '../common/skills';
+import { useHostList } from '../hooks/useHostList';
+import { useMcpServers } from '../hooks/useMcpServers';
 import { withEditable } from '../common/standingContext';
 import { summarizeUsage } from '../common/usageSummary';
 import { creditAlertFor, creditAlertKey } from '../common/creditAlert';
@@ -121,12 +123,21 @@ export interface ChatbotProviderProps {
     tools?: Record<string, ToolConfig>;
     /**
      * The skills the composer's `/` picker offers, listed by the host through
-     * its own backend (since 5.1): with it the composer has a `/` button, `/`
-     * typed first opens the picker, and a chosen skill rides on the job as
-     * `invoked_skill`. Without it there is no picker; a typed `/name` is still
-     * sent as text, which the platform also reads.
+     * its own backend (since 5.1): with it a `/` typed anywhere in the message,
+     * or "Skills" in the composer's `+` menu, opens the picker, and the chosen
+     * skill stays in the text as `/name` and rides on the job as
+     * `invoked_skill`.
+     * Without it there is no picker; a `/name` that starts the message is
+     * still sent as text, which the platform also reads.
      */
     skills?: SkillsAdapter;
+    /**
+     * The user's MCP servers, listed and switched by the host through its own
+     * backend (since 5.1): with it the composer's `+` menu has "Connections",
+     * the servers with their switches. Without this or `skills` the `+` opens
+     * the file chooser.
+     */
+    mcpServers?: McpServersAdapter;
     /**
      * Reads and writes "Memory & instructions" through the host's own backend
      * instead of the Gateway (since 5.1). Each call rejects with the refusal's
@@ -193,6 +204,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     allowLocalNetworkAccess = false,
     tools,
     skills: skillsAdapter,
+    mcpServers: mcpServersAdapter,
     standingContext: standingContextAdapter,
     config,
     open: openProp,
@@ -522,61 +534,31 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     }, [activeClient, canManageStandingContext, hasStandingAdapter]);
 
     // --- Skills: what the composer's `/` picker offers (since 5.1) ---
-    // The adapter is read through a ref and keyed on whether there is one, not
-    // on its identity: a host writing `skills={{ list, onManage }}` inline must
-    // not re-read the list on every render.
-    const skillsAdapterRef = useRef(skillsAdapter);
-    skillsAdapterRef.current = skillsAdapter;
     const canPickSkills = Boolean(skillsAdapter);
     const canManageSkills = Boolean(skillsAdapter?.onManage);
-    const [skills, setSkills] = useState<ChatSkill[]>([]);
-    const [skillsStatus, setSkillsStatus] = useState<SkillsStatus>('idle');
-    // One read at a time, and a read for an earlier client (another user,
-    // perhaps) is dropped when it lands.
-    const skillsReadRef = useRef<Promise<void> | null>(null);
-    const skillsGenerationRef = useRef(0);
-
-    useEffect(() => {
-        skillsGenerationRef.current += 1;
-        skillsReadRef.current = null;
-        setSkills([]);
-        setSkillsStatus('idle');
-    }, [activeClient, canPickSkills]);
-
-    const refreshSkills = useCallback((): Promise<void> => {
-        const adapter = skillsAdapterRef.current;
-        if (!adapter) return Promise.resolve();
-        if (skillsReadRef.current) return skillsReadRef.current;
-        const generation = skillsGenerationRef.current;
-        setSkillsStatus('loading');
-        const read = Promise.resolve()
-            .then(() => adapter.list())
-            .then(
-                listed => {
-                    if (generation !== skillsGenerationRef.current) return;
-                    setSkills(pickableSkills(listed));
-                    setSkillsStatus('ready');
-                },
-                error => {
-                    if (generation !== skillsGenerationRef.current) return;
-                    console.error('[chatbot-ui] listing skills failed', error);
-                    setSkillsStatus('failed');
-                }
-            )
-            .finally(() => {
-                if (skillsReadRef.current === read) skillsReadRef.current = null;
-            });
-        skillsReadRef.current = read;
-        return read;
-    }, []);
-
-    const manageSkills = useCallback(() => skillsAdapterRef.current?.onManage?.(), []);
+    const { items: skills, status: skillsStatus, refresh: refreshSkills } = useHostList<ChatSkill>({
+        list: skillsAdapter ? () => skillsAdapter.list() : null,
+        keep: pickableSkills,
+        owner: activeClient,
+        what: 'skills',
+    });
 
     // Read when the chat opens, so the picker has them at the first `/`; the
     // composer reads them again each time the picker opens.
     useEffect(() => {
         if (isOpen && canPickSkills) void refreshSkills();
     }, [isOpen, canPickSkills, activeClient, refreshSkills]);
+
+    // --- MCP servers: the composer's `+` menu (since 5.1) ---
+    const canSwitchMcpServers = Boolean(mcpServersAdapter);
+    const canManageMcpServers = Boolean(mcpServersAdapter?.onManage);
+    // Read again after a switch: which skills a host lists may follow its servers.
+    const {
+        servers: mcpServers,
+        status: mcpServersStatus,
+        refresh: refreshMcpServers,
+        setEnabled: setMcpServerEnabled,
+    } = useMcpServers(mcpServersAdapter, activeClient, refreshSkills);
 
     // A failed read leaves the last figures in place: a notice that vanished
     // because the network blinked would let a user who is out try to send.
@@ -832,6 +814,11 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         skills,
         skillsStatus,
         canManageSkills,
+
+        canSwitchMcpServers,
+        mcpServers,
+        mcpServersStatus,
+        canManageMcpServers,
     };
 
     // --- What the actions do, as of this render ---
@@ -998,7 +985,11 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         },
 
         refreshSkills,
-        manageSkills,
+        manageSkills: () => skillsAdapter?.onManage?.(),
+
+        refreshMcpServers,
+        setMcpServerEnabled,
+        manageMcpServers: () => mcpServersAdapter?.onManage?.(),
     };
     const servicesNow: ChatServices = { fetchAuthenticatedUrl, getFileDownloadUrl, fetchCredits, standingContext };
 
@@ -1120,5 +1111,8 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         setComposerText: text => latest.current.setComposerText(text),
         refreshSkills: () => latest.current.refreshSkills(),
         manageSkills: () => latest.current.manageSkills(),
+        refreshMcpServers: () => latest.current.refreshMcpServers(),
+        setMcpServerEnabled: (uuid, enabled) => latest.current.setMcpServerEnabled(uuid, enabled),
+        manageMcpServers: () => latest.current.manageMcpServers(),
     };
 }

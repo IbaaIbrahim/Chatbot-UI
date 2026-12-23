@@ -1,0 +1,151 @@
+/* The look of the composer's menus (5.1): the `/` skill picker, and the `+`
+ * menu with its list of MCP servers.
+ *
+ * Compact: one line per row, small headings, a hairline between groups. The
+ * highlight is one rule for the pointer and the keyboard: `.is-active` where
+ * the arrows move a mark (the picker, whose focus stays in the text), hover
+ * and focus where they move focus itself (the `+` menu). Tokens only, and
+ * logical properties: rows follow the page's direction, names their own
+ * (`dir="auto"`). */
+
+.cb-menu {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    overflow: hidden;
+    padding: var(--cb-space-1);
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: 10px;
+    outline: none;
+    background-color: var(--cb-bg-elevated);
+    box-shadow: var(--cb-shadow-lg);
+    color: var(--cb-text-primary);
+    font-family: var(--cb-font-family);
+    font-size: 13px;
+    line-height: 20px;
+    /* Not the welcome screen's, which centres its text around the composer. */
+    text-align: start;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cb-menu {
+        animation: cb-menu-in 0.12s ease-out;
+    }
+}
+
+/* Opacity alone: a menu is placed by measuring, which a transform would skew. */
+@keyframes cb-menu-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+.cb-menu-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    /* The wheel stays in the menu: past its end it would scroll the transcript. */
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--cb-border-strong) transparent;
+}
+
+.cb-menu-heading {
+    padding: var(--cb-space-1) var(--cb-space-2);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--cb-text-secondary);
+}
+
+.cb-menu-notice {
+    padding: 6px var(--cb-space-2);
+    color: var(--cb-text-secondary);
+}
+
+.cb-menu-separator {
+    flex-shrink: 0;
+    height: 1px;
+    margin: var(--cb-space-1) 0;
+    background-color: var(--cb-border-subtle);
+}
+
+:root .cb-menu-item {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--cb-space-2);
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 28px;
+    margin: 0;
+    padding: var(--cb-space-1) var(--cb-space-2);
+    border: none;
+    border-radius: var(--cb-radius-sm);
+    outline: none;
+    background: transparent;
+    color: var(--cb-text-primary);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+:root .cb-menu-item.is-active,
+:root .cb-menu-item:not(:disabled):hover,
+:root .cb-menu-item:focus-visible {
+    background-color: var(--cb-surface-hover);
+}
+
+/* Focus is told from hover by more than its fill. */
+:root .cb-menu-item:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--cb-focus-ring);
+}
+
+:root .cb-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.cb-menu-item-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--cb-text-secondary);
+}
+
+.cb-menu-item-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+/* An arrow that says "onwards" points to the page's end. */
+.cb-menu-item-icon.is-trailing svg {
+    width: 14px;
+    height: 14px;
+}
+
+.cb-dir-rtl .cb-menu-item-icon.is-directional svg {
+    transform: scaleX(-1);
+}
+
+.cb-menu-item-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-menu-item-hint {
+    flex-shrink: 0;
+    color: var(--cb-text-secondary);
+}
+
+/* Rows tall enough for a finger. */
+@media (pointer: coarse) {
+    :root .cb-menu-item {
+        min-height: 44px;
+    }
+}

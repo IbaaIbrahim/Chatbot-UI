@@ -198,14 +198,16 @@ describe('the chat in a language', () => {
     });
 });
 
-describe('text in its own direction (dir="auto")', () => {
+describe('text in its own direction, by its words', () => {
     it('is the greeting, the suggestions and the composer', () => {
         document.documentElement.setAttribute('dir', 'rtl');
         const page = render(chat({ suggestions: SUGGESTIONS }));
 
-        expect(greeting(page).getAttribute('dir')).toBe('auto');
-        expect(page.querySelector('.cb-suggestion-text')?.getAttribute('dir')).toBe('auto');
-        expect(composer(page)?.getAttribute('dir')).toBe('auto');
+        expect(greeting(page).getAttribute('dir')).toBe('ltr');
+        expect(page.querySelector('.cb-suggestion-text')?.getAttribute('dir')).toBe('ltr');
+        // Empty, it is the chat's; the words typed then say
+        // (`estimateDirection`, SkillPicker.test.tsx).
+        expect(composer(page)?.hasAttribute('dir')).toBe(false);
         // Aligned as the chat is, not by its own direction.
         expect(greeting(page).classList.contains('cb-bidi')).toBe(true);
     });
@@ -217,23 +219,58 @@ describe('text in its own direction (dir="auto")', () => {
         }, 'fullscreen'));
 
         const pill = page.querySelector<HTMLButtonElement>('.cb-welcome-quick-action-pill')!;
-        expect(pill.querySelector('[dir="auto"]')?.textContent).toBe('Summarise');
+        expect(pill.querySelector('[dir="ltr"]')?.textContent).toBe('Summarise');
         act(() => pill.click());
-        expect(page.querySelector('.cb-welcome-prompt-text')?.getAttribute('dir')).toBe('auto');
-        expect(page.querySelector('.cb-feature-card-title')?.getAttribute('dir')).toBe('auto');
-        expect(page.querySelector('.cb-feature-card-desc')?.getAttribute('dir')).toBe('auto');
+        expect(page.querySelector('.cb-welcome-prompt-text')?.getAttribute('dir')).toBe('ltr');
+        expect(page.querySelector('.cb-feature-card-title')?.getAttribute('dir')).toBe('ltr');
+        expect(page.querySelector('.cb-feature-card-desc')?.getAttribute('dir')).toBe('ltr');
     });
 
-    it('is every paragraph, list item, heading and cell of an answer — and not code', () => {
+    /** Each `tag` of the Markdown with the direction it has of its own. */
+    const directions = (page: HTMLElement, tag: string) => Array.from(page.querySelectorAll(tag))
+        .map(element => `${element.textContent?.trim().split(/\s+/)[0]}: ${element.getAttribute('dir')}`);
+
+    it('is every paragraph, heading and quote of an answer, whatever word opens it — and not code', () => {
         const page = render(
-            <MarkdownContent content={'# Title\n\nAn English line.\n\n- واحد\n- two\n\n> quoted\n\n| a | b |\n| - | - |\n| ج | d |\n\n```\ncode\n```'} />
+            <MarkdownContent content={'# Flowdit في المصنع الشمالي\n\nReact هي مكتبة لبناء الواجهات.\n\nThis mentions السلامة once.\n\n> Note: هذه ملاحظة مهمة\n\n```\nمثال\n```'} />
         );
-        ['h1', 'p', 'li', 'blockquote', 'th', 'td'].forEach(tag => {
-            const elements = Array.from(page.querySelectorAll(tag));
-            expect(`${tag}: ${elements.length > 0}`).toBe(`${tag}: true`);
-            elements.forEach(element => expect(`${tag}: ${element.getAttribute('dir')}`).toBe(`${tag}: auto`));
-        });
+        expect(directions(page, 'h1')).toEqual(['Flowdit: rtl']);
+        expect(directions(page, 'blockquote')).toEqual(['Note:: rtl']);
+        expect(directions(page, ':not(blockquote) > p')).toEqual(['React: rtl', 'This: ltr']);
         expect(page.querySelector('pre')?.hasAttribute('dir')).toBe(false);
+    });
+
+    it('is a list\'s as a whole, its items with it, so the markers stand on one side', () => {
+        const page = render(
+            <MarkdownContent content={'- Dashboard يعرض النتائج\n- المشكلات المفتوحة\n  - Save\n\n1. Open the page.\n\n2. ثم Save it there.'} />
+        );
+        expect(directions(page, 'ul')).toEqual(['Dashboard: rtl', 'Save: null']);
+        expect(directions(page, 'ol')).toEqual(['Open: ltr']);
+        [...directions(page, 'li'), ...directions(page, 'li p')].forEach(item => expect(item).toMatch(/: null$/));
+    });
+
+    it('is a table\'s, which says where its columns start, and each cell\'s, but for a number', () => {
+        const page = render(<MarkdownContent content={'| Status | العدد هذا الأسبوع |\n| - | - |\n| مفتوحة | 12 |'} />);
+        expect(page.querySelector('table')?.getAttribute('dir')).toBe('rtl');
+        expect(directions(page, 'th')).toEqual(['Status: ltr', 'العدد: rtl']);
+        expect(directions(page, 'td')).toEqual(['مفتوحة: rtl', '12: null']);
+    });
+
+    it('leaves a table\'s columns their room, each by its longest cell', () => {
+        const page = render(<MarkdownContent content={'| # | المشكلة |\n| - | - |\n| 1 | الرافعة الثانية تحتاج إلى صيانة قبل بداية الوردية |\n| 2 | صيانة |'} />);
+        const cells = Array.from(page.querySelectorAll<HTMLElement>('th, td'));
+        const told = (cell: HTMLElement) => ['wrap', 'min'].map(name => cell.style.getPropertyValue(`--cb-column-${name}`).trim()).join('/');
+        expect(cells.map(told)).toEqual(['nowrap/', '/18ch', 'nowrap/', '/18ch', 'nowrap/', '/18ch']);
+    });
+
+    it('is a message\'s as a whole too: what the browser\'s own guess left out', () => {
+        const page = render(
+            <ChatbotProvider config={{}}>
+                <MessageBubble id="u" role="user" content="React لا يعرض النتائج الأخيرة" />
+                <MessageBubble id="a" role="assistant" steps={[{ id: 's', type: 'text', content: 'React هي مكتبة.\n\nOne line.' }]} shouldAnimate={false} />
+            </ChatbotProvider>
+        );
+        expect(Array.from(page.querySelectorAll('.cb-markdown-content')).map(element => element.getAttribute('dir'))).toEqual(['rtl', 'ltr']);
     });
 
     it('is a conversation\'s title in the sidebar', async () => {
@@ -257,8 +294,9 @@ describe('text in its own direction (dir="auto")', () => {
 
         const title = page.querySelector<HTMLElement>('.cb-conversation-title');
         expect(title?.textContent).toBe('تقرير الفحص');
-        expect(title?.getAttribute('dir')).toBe('auto');
-        expect(page.querySelector('.cb-drawer-search-input')?.getAttribute('dir')).toBe('auto');
+        expect(title?.getAttribute('dir')).toBe('rtl');
+        // Empty, it is the chat's.
+        expect(page.querySelector('.cb-drawer-search-input')?.hasAttribute('dir')).toBe(false);
     });
 
     it('is an attachment\'s name and an error\'s text in a message', () => {
@@ -276,6 +314,6 @@ describe('text in its own direction (dir="auto")', () => {
         );
         expect(page.querySelector('.cb-att-chip-name')?.getAttribute('dir')).toBe('auto');
         expect(page.querySelector('.cb-att-chip-size')?.textContent).toBe('2.0 KB');
-        expect(page.querySelector('.cb-error-text')?.getAttribute('dir')).toBe('auto');
+        expect(page.querySelector('.cb-error-text')?.getAttribute('dir')).toBe('ltr');
     });
 });

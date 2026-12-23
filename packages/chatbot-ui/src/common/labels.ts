@@ -139,7 +139,7 @@ export interface ChatLabels extends DeprecatedLabels {
     stop: string;
     stopping: string;
     disclaimer: string;
-    /** The composer's `/` button, and the name of the skill picker it opens (since 5.1). */
+    /** The composer menu's entry that opens the skill picker, and the picker's name (since 5.1). */
     skillPicker: string;
     /** The picker's group of the user's own skills. */
     mySkills: string;
@@ -157,10 +157,30 @@ export interface ChatLabels extends DeprecatedLabels {
     noSkills: string;
     /** The picker when no skill matches what follows the `/`: `{query}`. */
     noSkillsMatch: string;
-    /** A chosen skill's chip, in the composer and on the sent message, read aloud: `{name}`. */
+    /** The tooltip of the skill a sent message ran, on its `/name`: `{name}`. */
     chosenSkill: string;
-    /** The composer chip's button that takes the chosen skill off the message. */
-    removeSkill: string;
+    /** Shown after a `/` with nothing typed after it yet. */
+    typeToFilter: string;
+    /** The composer's `+` button when it opens a menu: with a `skills` or an `mcpServers` adapter (since 5.1). */
+    composerMenu: string;
+    /** That menu's entry that chooses files. */
+    addFiles: string;
+    /** That menu's entry that opens the list of MCP servers, and the list's name: "Connections", a user's word for them. */
+    mcpServers: string;
+    /** The list's search field. */
+    searchMcpServers: string;
+    /** The list's entry that opens the host's settings for them (`mcpServers.onManage`). */
+    manageMcpServers: string;
+    /** The list while it is read for the first time. */
+    loadingMcpServers: string;
+    /** The list when it could not be read and was not read before. */
+    mcpServersLoadFailed: string;
+    /** The list's button that reads it again after a failure. */
+    retryMcpServers: string;
+    /** The list when no server reaches the user. */
+    noMcpServers: string;
+    /** The list when no server matches the search: `{query}`. */
+    noMcpServersMatch: string;
 
     // Messages
     /**
@@ -256,6 +276,16 @@ export interface ChatLabels extends DeprecatedLabels {
     blockCopySource: string;
     /** Closes the expanded overlay. */
     blockClose: string;
+
+    // A table of an answer. Its buttons are `blockExpand` and `blockMore`.
+    /** The expanded view's title. Since 5.1. */
+    table: string;
+    /** Since 5.1. */
+    tableCopyMarkdown: string;
+    /** Lets a table take the transcript's whole width. Since 5.1. */
+    tableMaximizeWidth: string;
+    /** Puts it back in its column. Since 5.1. */
+    tableRestoreWidth: string;
 
     // Attachment viewer
     close: string;
@@ -812,7 +842,17 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     noSkills: 'No skills yet.',
     noSkillsMatch: 'No skill matches “{query}”.',
     chosenSkill: 'Skill: {name}',
-    removeSkill: 'Remove skill',
+    typeToFilter: 'Type to filter',
+    composerMenu: 'Add files, skills and more',
+    addFiles: 'Add files or photos',
+    mcpServers: 'Connections',
+    searchMcpServers: 'Search connections',
+    manageMcpServers: 'Manage connections',
+    loadingMcpServers: 'Loading connections…',
+    mcpServersLoadFailed: 'Connections could not be loaded.',
+    retryMcpServers: 'Try again',
+    noMcpServers: 'No connections yet.',
+    noMcpServersMatch: 'No connection matches “{query}”.',
 
     assistantName: 'Assistant',
     copy: 'Copy',
@@ -873,6 +913,10 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     blockMore: 'More actions',
     blockCopySource: 'Copy source',
     blockClose: 'Close',
+    table: 'Table',
+    tableCopyMarkdown: 'Copy as Markdown',
+    tableMaximizeWidth: 'Maximize width',
+    tableRestoreWidth: 'Restore width',
 
     close: 'Close',
     closeAttachment: 'Close attachment',

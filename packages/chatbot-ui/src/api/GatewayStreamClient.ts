@@ -969,8 +969,8 @@ export class GatewayStreamClient implements StreamChatClient {
         // The skill the user chose in the composer (since 5.1): the platform
         // loads it before the model's first step and refuses one the user
         // cannot reach with 422 SKILL_NOT_AVAILABLE (ADR-024 §7, amendment of
-        // 2026-12-17). The prompt starts with its `/name` too, which the
-        // platform strips from the skill's arguments.
+        // 2026-12-17). The whole prompt is the skill's arguments, but for a
+        // `/name` it starts with, which the platform strips.
         const invokedSkill = options?.invokedSkill?.trim();
         if (invokedSkill) {
             body.append('invoked_skill', invokedSkill);
