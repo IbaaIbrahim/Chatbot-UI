@@ -2,12 +2,12 @@
  * The MCP servers the composer's `+` menu lists, each with the user's own
  * switch (since 5.1).
  *
- * A server switched off gives the user's next messages none of its tools (the
- * platform's `core.user_capability_switches`); its skills have switches of
- * their own and stay (as of 2026-12-23). A switch only narrows what the
- * organisation and its plan allow. As with the skills, the library lists and
- * switches nothing itself: the host's `mcpServers` adapter does, through its
- * own backend. Pure and free of I/O.
+ * A server switched off gives the user's next messages none of its tools or
+ * skills (the platform's `core.user_capability_switches`; the skills since
+ * 2026-12-23). A switch only narrows what the organisation and its plan allow.
+ * As with the skills, the library lists and switches nothing itself: the
+ * host's `mcpServers` adapter does, through its own backend. Pure and free of
+ * I/O.
  */
 
 /**

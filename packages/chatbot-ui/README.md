@@ -1914,9 +1914,10 @@ time the menu opens. As with the skills, the library asks the platform nothing
 itself, and the adapter may be written inline.
 
 **A switch** is the user's own (the platform's capability switches): off, their
-next message has none of the server's tools. Its skills have switches of their own
-and are still offered (as of 2026-12-23: the platform's `mcp_server` switch covers
-tools alone). It moves at once, calls `setEnabled`, and goes back when that
+next message has none of the server's tools or skills, and the skills leave the
+picker (the platform's rule since 2026-12-23; *before that its `mcp_server` switch
+covered the tools alone*). On again, they return, less any skill the user switched
+off by itself. It moves at once, calls `setEnabled`, and goes back when that
 rejects — the host says why, as the chat does not know. The switches of one server
 go out in turn, so the last one pressed stands, and a list answered meanwhile does
 not undo it. Once one is kept the skills are read again, for a host whose list
