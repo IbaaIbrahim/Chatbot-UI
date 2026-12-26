@@ -71,6 +71,7 @@ class Platform {
     /** What the list calls the conversation; the platform names it a moment after its first turn. */
     title = 'prompt of job-1';
     listReads = 0;
+    updatedAt = iso(NOW - 60_000);
     mintStatus = 200;
     private entries: Entry[] = [];
     private readers = new Set<Reader>();
@@ -146,6 +147,7 @@ class Platform {
         }
         if (url === `${GATEWAY_URL}/v1/user/jobs`) {
             this.jobs.push(job(JOB));
+            this.updatedAt = iso(Date.now());
             return reply(201, { job: { uuid: JOB, stream_url: this.streamUrl(this.tail) } });
         }
         if (url.endsWith('/stream-token')) {
@@ -170,12 +172,12 @@ class Platform {
         if (url === `${GATEWAY_URL}/v1/user/conversations/${CONVERSATION}`) {
             this.detailReads += 1;
             return reply(200, {
-                conversation: { uuid: CONVERSATION, title: 't', created_at: '', updated_at: '', jobs: structuredClone(this.jobs) },
+                conversation: { uuid: CONVERSATION, title: 't', created_at: '', updated_at: this.updatedAt, jobs: structuredClone(this.jobs) },
             });
         }
         if (url.startsWith(`${GATEWAY_URL}/v1/user/conversations`)) {
             this.listReads += 1;
-            const items = [{ uuid: CONVERSATION, title: this.title, created_at: iso(NOW), updated_at: iso(NOW) }];
+            const items = [{ uuid: CONVERSATION, title: this.title, created_at: iso(NOW), updated_at: this.updatedAt }];
             return reply(200, { conversations: { items, pagination: { total: 1, page: 1, per_page: 20, pages: 1 } } });
         }
         throw new Error(`unexpected request to ${url}`);
@@ -512,12 +514,14 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         return null;
     };
 
-    async function openChat(tools: Record<string, ToolConfig> = {}, client = newTab()) {
+    type ProviderProps = Partial<React.ComponentProps<typeof ChatbotProvider>>;
+
+    async function openChat(tools: Record<string, ToolConfig> = {}, client = newTab(), props: ProviderProps = {}) {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
         await act(async () => {
-            root!.render(<ChatbotProvider client={client} tools={tools}><Probe /></ChatbotProvider>);
+            root!.render(<ChatbotProvider client={client} tools={tools} {...props}><Probe /></ChatbotProvider>);
             await pass(0);
         });
     }
@@ -588,6 +592,86 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => platform.publish('end'), 9_000);
         // The list and its starred half.
         expect(platform.listReads - before).toBe(2);
+    });
+
+    describe('left open, with refreshIntervalSeconds', () => {
+        const openAndRefresh = (props: ProviderProps = { refreshIntervalSeconds: 5 }) => openChat({}, newTab(), props);
+
+        beforeEach(() => {
+            platform.jobs = [job(EARLIER, { status: 'completed', steps: [llmStep('step-0', 'Hello.')] })];
+        });
+
+        it('shows a message another tab sends, follows its answer, and redraws nothing after it', async () => {
+            await openAndRefresh();
+            expect(state).toMatchObject({ isBusy: false, count: 2 });
+
+            await during(() => { void sendFrom(newTab()); }, 1_000);
+            expect(state.count).toBe(2);
+            await during(() => {}, 5_000);
+            expect(state.isBusy).toBe(true);
+
+            await during(() => {
+                platform.publish('token', { text: 'It is an invoice.' });
+                platform.publish('end');
+            });
+            expect(state).toMatchObject({ isBusy: false, count: 4 });
+            expect(state.answer.content).toBe('It is an invoice.');
+
+            const reads = platform.detailReads;
+            platform.jobs[1] = { ...platform.jobs[1], status: 'completed' };
+            platform.updatedAt = iso(Date.now());
+            const answered = state.answer;
+            await during(() => {}, 30_000);
+            // The turn it has just shown moved the conversation: one look, and no more.
+            expect(platform.detailReads - reads).toBe(1);
+            expect(state.answer).toBe(answered);
+        });
+
+        it('shows a turn that began and ended between two reads', async () => {
+            await openAndRefresh();
+            platform.jobs.push(job(JOB, { status: 'completed', steps: [llmStep('step-1', 'It is an invoice.')] }));
+            platform.updatedAt = iso(Date.now() + 1);
+            await during(() => {}, 5_000);
+            expect(state).toMatchObject({ isBusy: false, count: 4 });
+            expect(state.answer.content).toBe('It is an invoice.');
+        });
+
+        it('reads the list alone while nothing changes', async () => {
+            await openAndRefresh();
+            const [lists, details] = [platform.listReads, platform.detailReads];
+            await during(() => {}, 20_000);
+            expect(platform.listReads - lists).toBe(4);
+            expect(platform.detailReads - details).toBe(0);
+        });
+
+        it('shows a title given elsewhere', async () => {
+            await openAndRefresh();
+            platform.title = 'Renamed on the phone';
+            await during(() => {}, 5_000);
+            expect(state.titles).toEqual(['Renamed on the phone']);
+        });
+
+        it.each<[string, ProviderProps]>([
+            ['without it', {}],
+            ['at 0', { refreshIntervalSeconds: 0 }],
+            ['while the chat is closed', { refreshIntervalSeconds: 5, open: false }],
+        ])('asks nothing %s', async (_when, props) => {
+            await openAndRefresh(props);
+            const lists = platform.listReads;
+            await during(() => {}, 60_000);
+            expect(platform.listReads).toBe(lists);
+        });
+
+        it('asks nothing in a hidden tab, and at once when it is shown', async () => {
+            const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+            await openAndRefresh();
+            const lists = platform.listReads;
+            await during(() => {}, 60_000);
+            expect(platform.listReads).toBe(lists);
+            hidden.mockReturnValue(false);
+            await during(() => { document.dispatchEvent(new Event('visibilitychange')); });
+            expect(platform.listReads - lists).toBe(1);
+        });
     });
 
     it('does not take an abandoned run for a running one', async () => {

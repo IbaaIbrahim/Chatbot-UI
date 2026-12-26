@@ -6,7 +6,9 @@ import { StorageClient, StorageRequestError } from '../api/StorageClient';
 import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
 import { collectPendingApprovals, useConversations } from '../hooks/useConversations';
+import type { MessageProps } from '../components/MessageBubble/MessageBubble';
 import { isStepSettled } from '../hooks/subAgentSteps';
+import { useRefreshEvery } from '../hooks/useRefreshEvery';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
 import { findPendingClientToolCalls, isQuestionnaire, type PendingClientToolCall } from '../common/pendingCalls';
@@ -173,6 +175,12 @@ export interface ChatbotProviderProps {
      * only the host knows its own routes, so the library cannot build one.
      */
     conversationLink?: (conversationId: string) => string;
+    /**
+     * How often, in seconds, to ask the server what changed elsewhere: a message sent
+     * from another tab or device, a new conversation, a new title. At least 2; without
+     * it, or at 0, nothing is asked. A hidden tab and a closed chat ask nothing.
+     */
+    refreshIntervalSeconds?: number;
 }
 
 /**
@@ -214,6 +222,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     onSwitchMode,
     onShare,
     conversationLink,
+    refreshIntervalSeconds,
 }) => {
     // Before any child effect can issue a request.
     configureLocalNetworkAccess({ enabled: allowLocalNetworkAccess });
@@ -459,6 +468,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         activeConversationId,
         search,
         fetchConversations,
+        refreshQuietly,
         loadMore,
         selectConversation,
         readConversation,
@@ -721,6 +731,48 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         ]
     );
 
+    // What is on screen: the conversation's last turn, and its `updated_at` when that
+    // was last compared with the server's.
+    const shownTurnRef = useRef<string | null>(null);
+    const comparedRef = useRef<{ id: string; updatedAt: string } | null>(null);
+
+    const showConversation = useCallback(
+        async (id: string, { messages, detail }: { messages: MessageProps[]; detail: ConversationDetail }) => {
+            shownTurnRef.current = lastTurnOf(detail.jobs)?.uuid ?? null;
+            comparedRef.current = { id, updatedAt: detail.updated_at };
+            setPendingQuestionnaire(null);
+            setStaleClientCall(false);
+            loadConversation(messages, collectPendingApprovals(detail.jobs));
+            await applyLoadedConversation(id, detail);
+        },
+        [loadConversation, applyLoadedConversation]
+    );
+
+    /**
+     * Ask what changed elsewhere (`refreshIntervalSeconds`): the list, and the open
+     * conversation when the list says it moved. A turn this page has not shown is then
+     * drawn and followed, as when the conversation is opened.
+     */
+    const isBusyRef = useRef(false);
+    isBusyRef.current = isThinking || isResuming;
+    const checkForUpdates = useCallback(async () => {
+        const newest = await refreshQuietly();
+        const id = gateway?.getConversationId?.() ?? null;
+        const updatedAt = newest.find(summary => summary.uuid === id)?.updated_at;
+        // A turn on this page is already live, and the list is read again when it ends.
+        if (!id || !updatedAt || isBusyRef.current) return;
+        if (comparedRef.current?.id === id && comparedRef.current.updatedAt === updatedAt) return;
+
+        const loaded = await readConversation(id);
+        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
+        comparedRef.current = { id, updatedAt };
+        const last = lastTurnOf(loaded.detail.jobs)?.uuid ?? null;
+        if (last && last !== shownTurnRef.current && last !== gateway?.getLastJobId?.(id)) {
+            await showConversation(id, loaded);
+        }
+    }, [gateway, refreshQuietly, readConversation, showConversation]);
+    useRefreshEvery(refreshIntervalSeconds, isOpen && Boolean(gateway), checkForUpdates);
+
     const handleSelectConversation = useCallback(
         async (id: string): Promise<boolean> => {
             const departing = gateway?.getConversationId?.() ?? null;
@@ -731,14 +783,10 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             if (departing && departing !== id) {
                 gateway?.parkStream?.(departing);
             }
-            setPendingQuestionnaire(null);
-            setStaleClientCall(false);
-
-            loadConversation(loaded.messages, collectPendingApprovals(loaded.detail.jobs));
-            await applyLoadedConversation(id, loaded.detail);
+            await showConversation(id, loaded);
             return true;
         },
-        [gateway, selectConversation, loadConversation, applyLoadedConversation]
+        [gateway, selectConversation, showConversation]
     );
 
     const handleNewChat = useCallback(() => {

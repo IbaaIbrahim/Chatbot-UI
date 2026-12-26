@@ -438,6 +438,8 @@ export class GatewayStreamClient implements StreamChatClient {
      * one reader, one credential" cannot be forgotten at a call site.
      */
     private sessions = new Map<string, StreamSession>();
+    /** The last turn this page read of each conversation, kept once it is over. */
+    private lastJobIds = new Map<string, string>();
 
     constructor(config: GatewayStreamClientConfig) {
         this.gatewayUrl = config.gatewayUrl.replace(/\/$/, '');
@@ -795,6 +797,11 @@ export class GatewayStreamClient implements StreamChatClient {
         return false;
     }
 
+    /** The last turn this page sent or followed in this conversation, over or not. */
+    getLastJobId(conversationId: string): string | null {
+        return this.lastJobIds.get(conversationId) ?? null;
+    }
+
     /** The job whose turn is re-openable in this conversation, if any. */
     getLiveJobId(conversationId: string): string | null {
         return this.sessions.get(conversationId)?.jobId ?? null;
@@ -859,6 +866,7 @@ export class GatewayStreamClient implements StreamChatClient {
             releaseTurn(turnKeyOf(existing));
         }
         this.sessions.set(conversationId, session);
+        this.lastJobIds.set(conversationId, jobId);
         this.persistSession();
         return session;
     }
@@ -1499,6 +1507,7 @@ export class GatewayStreamClient implements StreamChatClient {
                         // and the server propagates a cancellation down to it.
                         if (payload.handoff) {
                             session.jobId = String(payload.child_job_uuid);
+                            this.lastJobIds.set(session.conversationId, session.jobId);
                             this.persistSession();
                         }
                     }

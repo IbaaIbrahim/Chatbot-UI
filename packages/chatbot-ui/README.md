@@ -222,6 +222,7 @@ or `useChatEvent('sidebar.opened', …)`. To *replace* the default, control
 | `onSwitchMode` | — | Enables the built-in "Switch view" entry (see [Views](#views-the-switch-view-entry)). |
 | `onShare` | — | Enables the header's share button. |
 | `conversationLink` | — | `(conversationId) => url`: the host's URL that opens a conversation. The menu then offers "Copy conversation link" instead of "Copy conversation ID". |
+| `refreshIntervalSeconds` | off | How often, in seconds and at least 2, to ask the Gateway what changed in another tab or device. See [What another tab changes later](#what-another-tab-changes-later). Since 5.2. |
 | `onEvent` | — | Every raw stream event, for hosts that need more than the hooks. |
 | `allowLocalNetworkAccess` | `false` | See [`LOCAL_NETWORK_ACCESS.md`](LOCAL_NETWORK_ACCESS.md). |
 
@@ -1639,12 +1640,61 @@ for as long as they take, and is followed however long ago it stopped.
 ### Limits
 
 - A turn is followed when the conversation is opened. One sent from another tab later
-  shows once the conversation is opened again.
+  shows within `refreshIntervalSeconds` (below), and without it once the conversation is
+  opened again.
 - If the tab that sent the message is closed, a client tool call waits; no other tab
   runs it. A reload of that tab picks it up while its stream token is valid (30
   minutes from sending). After that the tab follows like any other.
 - The platform keeps a conversation's last 10,000 events, for a day. The beginning of
   a longer turn is missing until the conversation is opened again after it ends.
+
+### What another tab changes later
+
+`refreshIntervalSeconds` (since 5.2) is for a chat left open while another tab or device
+uses it:
+
+```tsx
+<ChatbotProvider client={client} refreshIntervalSeconds={5}>
+```
+
+Every so many seconds the provider reads the newest page of the conversation list, one
+request. New conversations, new titles and what was deleted or starred elsewhere show at
+once, and the pages already loaded below stay. When the list says the open conversation
+moved, it is read too, and a message this page has not shown is drawn and its answer
+followed, as when the conversation is opened.
+
+- Nothing is asked while the chat is closed, the tab is hidden or a turn is live on this
+  page. A tab that is shown again asks at once.
+- The next wait starts when a read has come back. A read that fails is left at that.
+- A message sent elsewhere shows up to that many seconds late.
+
+### Later: one stream kept open
+
+*Not built (2026-12-26).* The interval is what the chat does for now. What should replace
+it is a stream that stays open on the open conversation, so that the platform says when
+something happens and no tab asks:
+
+1. **The subscription.** A tab opens one stream for the conversation it shows and keeps it
+   between turns. The platform's streams are already the conversation's, not the turn's;
+   what ends a connection today is Stream Edge, at the turn's last event. It needs a
+   credential for the conversation instead of a job, from the Gateway, and a read that goes
+   on after `end`.
+2. **The announcement.** When a job is created the Gateway publishes an event with the
+   job's id and the user's message to that stream. Every other tab draws the message and
+   then the answer, from the one connection. The tab that sent it knows its own job.
+3. **Coming back.** A tab that lost the connection, or was hidden and let it go, continues
+   from its last event id, and reads the history when the platform no longer has that event.
+4. **The list.** New conversations and titles are the user's, not one conversation's, so
+   they need a stream of their own. Until then the interval can stay for the list alone.
+
+Two things to settle: a browser opens six connections to a site over HTTP/1.1 (about a
+hundred over HTTP/2), so a hidden tab must give its own up; and each open tab holds one
+connection on Stream Edge.
+
+claude.ai seems to work this way. Anthropic documents nothing of it, but the authors of a
+browser extension who read its traffic report a stream opened before the message is sent
+and kept for the next one ([ecologits-extension 67](https://github.com/Adr1enR1chard/ecologits-extension/pull/67),
+2026-12-18). That it is also what keeps its tabs in step is our reading, not theirs.
 
 ## What the Gateway must serve
 
@@ -1657,8 +1707,8 @@ token:
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
-| `GET conversations?limit&offset&q&starred` | Recents, Starred and search. Items carry `starred_at` on a Gateway that supports starring. |
-| `GET conversations/{id}` | Opening a conversation; asking whether a followed turn that has gone quiet is over. |
+| `GET conversations?limit&offset&q&starred` | Recents, Starred and search; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
+| `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
@@ -2363,6 +2413,9 @@ Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
   that opens a file of the conversation again (platform ADR-025 §6; see
   [Meta-tool steps](#meta-tool-steps)), and its count in the activity line ("read a
   file"). 5.1 drew it as any other tool call.
+- **Added:** `refreshIntervalSeconds`, off unless given: a chat left open shows what
+  another tab or device sends. See [What another tab changes
+  later](#what-another-tab-changes-later).
 - **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
   a job whose `client_tools` use it. An app's tool of that name is left out with a
   warning: give it another.
