@@ -15,6 +15,10 @@ describe('settledToolStatus', () => {
         expect(settledToolStatus('timeout', undefined)).toBe('failed');
     });
 
+    it('shows a call that waits on somebody as running, not as failed', () => {
+        expect(settledToolStatus('waiting', null)).toBe('running');
+    });
+
     it('shows a completed call whose body is an error as failed', () => {
         // What a checklist generator returned on each token-limit failure.
         const body = JSON.stringify({ error: "LLMOutputTruncatedError: completion hit the token limit" });

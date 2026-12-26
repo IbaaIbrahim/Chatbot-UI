@@ -6,7 +6,7 @@ import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
 import { settledToolStatus } from '../api/toolOutput';
-import { StepPath, appendStepAt, appendTextAt, patchStepAt } from './subAgentSteps';
+import { StepPath, appendStepAt, appendTextAt, patchStepAt, setConfirmStatus } from './subAgentSteps';
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
@@ -248,15 +248,8 @@ export const useStreamChat = ({
             prev.map(m => {
                 if (!m.steps) return m;
                 if (messageId && m.id !== messageId) return m;
-                let changed = false;
-                const steps = m.steps.map(s => {
-                    if (s.type !== 'confirm-request' || s.toolCallId !== approvalUuid) {
-                        return s;
-                    }
-                    changed = true;
-                    return { ...s, confirmStatus: status };
-                });
-                return changed ? { ...m, steps } : m;
+                const steps = setConfirmStatus(m.steps, approvalUuid, status);
+                return steps === m.steps ? m : { ...m, steps };
             })
         );
     }, []);
@@ -1066,17 +1059,19 @@ export const useStreamChat = ({
         // front meant an expired, stalled or superseded resume erased a
         // transcript it then had nothing to replace with. Deferring it to the
         // first frame makes the erasure conditional on the replay actually
-        // arriving.
+        // arriving. A first frame that ``continues_history`` is no replay: the
+        // stream was deleted while the turn waited on the user, and the
+        // history-built steps are all there is of what came before.
         let cleared = false;
         const clearOnFirstFrame = (event: StreamEvent) => {
-            if (!cleared) {
-                cleared = true;
+            if (!cleared && !event.data?.continues_history) {
                 setMessages(prev => prev.map(m =>
                     m.id === assistantMessageId
                         ? { ...m, content: '', steps: [] }
                         : m
                 ));
             }
+            cleared = true;
             handlers.handleEvent(event);
         };
 
@@ -1302,15 +1297,9 @@ export const useStreamChat = ({
         } catch (error) {
             console.error('[useStreamChat] submitting the approval failed', error);
             setMessages(prev =>
-                prev.map(m => {
-                    if (!m.steps) return m;
-                    const steps = m.steps.map(s =>
-                        s.type === 'confirm-request' && s.toolCallId === approvalUuid
-                            ? { ...s, confirmStatus: 'pending' as const }
-                            : s
-                    );
-                    return { ...m, steps };
-                })
+                prev.map(m => (m.steps
+                    ? { ...m, steps: setConfirmStatus(m.steps, approvalUuid, 'pending') }
+                    : m))
             );
         }
     }, [client, setApprovalStatus]);

@@ -19,6 +19,7 @@ import { resolveToolDisplayName } from '../common/toolConfig';
 import { DEFAULT_LABELS, type ChatLabels } from '../common/labels';
 import { createChatFormat } from '../common/i18n';
 import { isLegacyHostRequest } from '../common/metaTools';
+import { isJobOver } from '../common/pendingCalls';
 import { invokedSkillOf } from '../common/skills';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
@@ -76,12 +77,26 @@ function findSubAgentJob(
     return subAgentJobs.find(job => job.uuid === step.child_job_uuid);
 }
 
-function mapSteps(steps: ConversationStep[], subAgentJobs: ConversationJob[] = []): MessageStep[] {
+/**
+ * A job's steps as the transcript draws them, its held calls among them.
+ *
+ * A held call is in the history twice: as a `waiting` step, and as a pending
+ * approval named by the step's `waiting_ref`. It is drawn once, as the card,
+ * where the step stands. A `waiting` step no approval stands for keeps its row.
+ */
+function mapSteps(job: ConversationJob, labels: ChatLabels, language?: string): MessageStep[] {
     const messageSteps: MessageStep[] = [];
+    const cards = new Map(approvalSteps(job.pending_approvals, labels, language).map(card => [card.id, card]));
 
-    for (const step of steps) {
+    for (const step of job.steps) {
+        const card = step.status === 'waiting' && step.waiting_ref ? cards.get(step.waiting_ref) : undefined;
+        if (card) {
+            messageSteps.push(card);
+            cards.delete(card.id);
+            continue;
+        }
         if (step.step_type === 'run_sub_agent') {
-            const child = findSubAgentJob(step, subAgentJobs);
+            const child = findSubAgentJob(step, job.sub_agent_jobs ?? []);
             messageSteps.push({
                 id: step.uuid,
                 type: 'sub-agent',
@@ -89,8 +104,10 @@ function mapSteps(steps: ConversationStep[], subAgentJobs: ConversationJob[] = [
                 agentName: child?.agent?.name || undefined,
                 // Recursive: a sub-agent may itself have delegated. Bounded by
                 // MAX_SUB_AGENT_DEPTH server-side, so this cannot run away.
-                subSteps: child ? mapSteps(child.steps, child.sub_agent_jobs ?? []) : [],
+                subSteps: child ? mapSteps(child, labels, language) : [],
                 content: child ? extractFinalText(child.steps) : '',
+                // Never `waiting`: the platform leaves the step `running` while
+                // its child waits, and the child's own step says for what.
                 toolStatus:
                     step.status === 'completed'
                         ? 'completed'
@@ -119,8 +136,12 @@ function mapSteps(steps: ConversationStep[], subAgentJobs: ConversationJob[] = [
                 // collapsing 'running' into 'failed' would draw every tool call
                 // in flight as a red error on reload. A completed call whose
                 // body is an error is a failure too (settledToolStatus), as the
-                // live stream shows it.
-                toolStatus: settledToolStatus(step.status, step.tool_output),
+                // live stream shows it. A job that ends while a call waits (the
+                // user stopped it) leaves the step `waiting`, and nothing will
+                // answer it any more.
+                toolStatus: step.status === 'waiting' && isJobOver(job)
+                    ? 'failed'
+                    : settledToolStatus(step.status, step.tool_output),
             });
         } else if (step.step_type === 'llm_call' || step.step_type === 'final_synthesis') {
             // Thinking first, in the order it streamed: the model deliberates,
@@ -158,6 +179,9 @@ function mapSteps(steps: ConversationStep[], subAgentJobs: ConversationJob[] = [
         }
     }
 
+    // Held with no step to stand at: a check-in, and any held call of a platform
+    // older than 2026-12-10. It is by definition the last thing the run did.
+    messageSteps.push(...cards.values());
     return messageSteps;
 }
 
@@ -418,11 +442,7 @@ export function jobsToMessageProps(
         }
 
         // Assistant message
-        const steps = mapSteps(job.steps, job.sub_agent_jobs ?? []);
-        // Appended after the steps, not woven in by sequence: a held call has no
-        // step row to sort against, and it is by definition the last thing the
-        // run did — everything after it is waiting on the answer.
-        steps.push(...approvalSteps(job.pending_approvals, labels, language));
+        const steps = mapSteps(job, labels, language);
         const finalText = extractFinalText(job.steps);
 
         // A handoff *parent* often has nothing to say — it decided to hand over
@@ -455,82 +475,6 @@ export function jobsToMessageProps(
     }
 
     return messages;
-}
-
-/**
- * Whether any turn in this thread is waiting on a client tool this page owes.
- *
- * A ``tool_call`` step with ``dispatch_mode = 'client'`` that is still
- * ``running`` means the orchestrator dispatched the call to a browser and no
- * answer ever came back — the usual cause being that the browser was reloaded
- * while a questionnaire was open. Walks sub-agent jobs too, because a delegated
- * child can be the one holding the call.
- *
- * Used only to explain an unrecoverable turn. Recovery itself is by stream
- * replay, which needs no knowledge of which tool or which step: the replayed
- * ``client_tool_call`` frame goes to the same handler that served it live.
- */
-export function hasPendingClientToolCall(jobs: ConversationJob[]): boolean {
-    return findPendingClientToolCalls(jobs).length > 0;
-}
-
-/** A client tool call the browser still owes an answer for. */
-export interface PendingClientToolCall {
-    /** The job to POST the answer to. A sub-agent's call belongs to the child. */
-    jobUuid: string;
-    /** The orchestrator's correlation key for the call. */
-    stepUuid: string;
-    toolSlug: string;
-    /** The arguments the agent called it with — for a questionnaire, the questions. */
-    toolInput: any;
-}
-
-/**
- * Every client tool call in this thread that is still waiting on an answer.
- *
- * This is what makes a questionnaire answerable from a browser that did not
- * start the run. The alternative — replaying the stream — needs the credential
- * the *originating tab* holds, so it could never work anywhere else. Everything
- * needed to answer is in the transcript instead: the arguments in `tool_input`,
- * and the correlation key as the step's own uuid.
- *
- * That second part is only true of steps written after the orchestrator began
- * sending `StepRecord.uuid`. An older row carries an unrelated
- * `gen_random_uuid()`, and a POST against it is refused by the gateway rather
- * than silently dropped.
- *
- * Recurses into sub-agent jobs and reports the **child's** uuid as `jobUuid`,
- * because the orchestrator binds a step to the job that dispatched it and drops
- * an answer claiming any other.
- */
-export function findPendingClientToolCalls(
-    jobs: ConversationJob[]
-): PendingClientToolCall[] {
-    const found: PendingClientToolCall[] = [];
-    for (const job of jobs) {
-        for (const step of job.steps) {
-            // ``client`` only: a meta-tool waiting on a host request is a
-            // ``harness`` step, and a run's start-up fetch has no step at all —
-            // neither is a call the transcript could answer, and the platform
-            // times both out by itself. The slug check guards the same rule
-            // should a host request ever be recorded under the client mode.
-            if (
-                step.step_type === 'tool_call'
-                && step.dispatch_mode === 'client'
-                && step.status === 'running'
-                && !isLegacyHostRequest(step.tool_slug)
-            ) {
-                found.push({
-                    jobUuid: job.uuid,
-                    stepUuid: step.uuid,
-                    toolSlug: step.tool_slug ?? '',
-                    toolInput: step.tool_input,
-                });
-            }
-        }
-        found.push(...findPendingClientToolCalls(job.sub_agent_jobs ?? []));
-    }
-    return found;
 }
 
 const PAGE_SIZE = 20;

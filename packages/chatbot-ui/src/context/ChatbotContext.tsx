@@ -5,16 +5,12 @@ import { GatewayStreamClient } from '../api/GatewayStreamClient';
 import { StorageClient, StorageRequestError } from '../api/StorageClient';
 import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
-import {
-    collectPendingApprovals,
-    findPendingClientToolCalls,
-    useConversations,
-} from '../hooks/useConversations';
+import { collectPendingApprovals, useConversations } from '../hooks/useConversations';
 import { isStepSettled } from '../hooks/subAgentSteps';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
-import { findTurnToFollow, isFirstTurn } from '../common/runningTurn';
-import { isLegacyHostRequest } from '../common/metaTools';
+import { findPendingClientToolCalls, isQuestionnaire, type PendingClientToolCall } from '../common/pendingCalls';
+import { findTurnToFollow, isFirstTurn, lastTurnOf } from '../common/runningTurn';
 import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
 import type { McpServersAdapter, SkillsAdapter, StandingContextService } from '../store/types';
 import { pickableSkills, type ChatSkill } from '../common/skills';
@@ -650,11 +646,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         [sendStreamMessage, refreshListAfterTurn, activeConversationId, gateway]
     );
 
-    const answerPendingCall = useCallback(
-        async (call: { jobUuid: string; stepUuid: string; toolSlug: string; toolInput: any }) => {
-            // A host request from before ADR-024 is history, never a call to
-            // answer, and its reserved slug must never reach a host tool.
-            if (isLegacyHostRequest(call.toolSlug)) return;
+    /** Ask a questionnaire the history shows open. Only a questionnaire: see `QUESTIONNAIRE_TOOL_SLUG`. */
+    const askPendingQuestionnaire = useCallback(
+        async (call: PendingClientToolCall) => {
             const cfg = registeredTools[call.toolSlug];
             const run = cfg && isClientTool(cfg) ? cfg.run : null;
             if (!gateway?.submitClientToolResult || !run) {
@@ -705,17 +699,26 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
                 }
             }
             // Running, and not from this tab: watch it. Its client tools are
-            // for the tab that sent it, so none is answered from here either.
+            // for the tab that sent it, so none is answered from here either —
+            // but for a questionnaire, which following it asks.
             const runningTurn = gateway?.followStream ? findTurnToFollow(detail.jobs, Date.now()) : null;
             if (runningTurn) {
                 watched(followTurn(id, runningTurn, readAgain));
                 return;
             }
-            const pending = findPendingClientToolCalls(detail.jobs);
-            if (pending.length === 0) return;
-            await answerPendingCall(pending[0]);
+            // Not followed: the client cannot, or the turn has been silent for
+            // too long. Opening a conversation runs none of the host's tools,
+            // which may be running in the tab that sent the message.
+            const lastTurn = lastTurnOf(detail.jobs);
+            const pending = lastTurn ? findPendingClientToolCalls([lastTurn]) : [];
+            const questionnaire = pending.find(isQuestionnaire);
+            if (questionnaire) await askPendingQuestionnaire(questionnaire);
+            else if (pending.length > 0) setStaleClientCall(true);
         },
-        [gateway, resumeTurn, followTurn, readConversation, loadConversation, answerPendingCall, refreshListAfterTurn]
+        [
+            gateway, resumeTurn, followTurn, readConversation, loadConversation,
+            askPendingQuestionnaire, refreshListAfterTurn,
+        ]
     );
 
     const handleSelectConversation = useCallback(

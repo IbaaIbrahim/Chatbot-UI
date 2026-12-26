@@ -37,12 +37,15 @@ export function parseToolOutput(output: any): any {
  * whose parsed output is an object with a set top-level `error` is shown as
  * failed and offers no action. The platform names the same calls failures when it
  * tells a parent agent which step holds a sub-agent's result.
+ *
+ * A `waiting` call has not ended: it waits on the user, on the application or on
+ * a server's task, and is shown as running.
  */
 export function settledToolStatus(
     status: string | undefined | null,
     output: any,
 ): 'running' | 'completed' | 'failed' {
-    if (status === 'running') return 'running';
+    if (status === 'running' || status === 'waiting') return 'running';
     if (status !== 'completed') return 'failed';
     const parsed = parseToolOutput(output);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.error) {

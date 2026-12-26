@@ -1592,6 +1592,31 @@ does not stop a second tab from *running* the tool.
   plain HTTP) both tabs run the tools, as before 5.2.
 - A tab reading its own turn ignores a call from a turn another tab sent in the same
   conversation.
+- Opening a conversation never runs a host tool from the history. A last turn that
+  waits on one and is not followed (below) shows `labels.staleClientCall`.
+
+### A call still waiting in the history
+
+The platform stores a call that waits on somebody as a step with the status
+`waiting`, and `waiting_for` says on what (since 2026-12-10). A reloaded
+conversation draws it as it stood live:
+
+| The history has | The transcript shows |
+| --- | --- |
+| A `waiting` call, whatever it waits for | Its row, in progress. *In 5.1 and earlier it was drawn as failed.* |
+| A call held for an approval: a `waiting` step and a `pending_approvals` entry, joined by `waiting_ref` | The approval card once, where the step stands, in a sub-agent's block too. |
+| A check-in, which has no step | Its card, after the steps. |
+| A `waiting` call of a turn that is over | Its row, failed: nothing will answer it any more. |
+| An unanswered questionnaire of the last turn | Its row, and the form, for as long as it waits. |
+
+The questionnaire needs no stream: the questions are in the step's `tool_input` and
+the answer goes to the step's own uuid. So it can be answered after the stream was
+deleted, a day after its last event. The turn then goes on below the steps read from
+the history. An earlier turn's questionnaire is not asked, as the user has moved on.
+
+`findPendingClientToolCalls(jobs)` lists every client tool call of the history that
+waits for its answer. Do not run them from it: the tab that sent the message may be
+running them now.
 
 ### What ends the indicator
 
@@ -1608,8 +1633,8 @@ never believed alone. One of these always ends it:
    `staleTurnNotice` and frees the composer. A turn already silent for that long when
    the conversation opens is not followed at all.
 
-A turn that waits on the user, with an approval or a questionnaire on screen, waits
-for as long as they take.
+A turn that waits on the user, for an approval or a questionnaire's answers, waits
+for as long as they take, and is followed however long ago it stopped.
 
 ### Limits
 
