@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationJob, ConversationStep } from '../api/types';
-import { TURN_SILENCE_LIMIT_MS, findTurnToFollow, turnStateOf } from './runningTurn';
+import { TURN_SILENCE_LIMIT_MS, findTurnToFollow, isFirstTurn, turnStateOf } from './runningTurn';
 
 /** Which turn a tab that did not send it takes for running, from the history alone. */
 
@@ -67,6 +67,15 @@ describe('findTurnToFollow', () => {
         // Listed at top level because its parent's step is not stored yet.
         const delegated = job('delegated', { triggered_by_job_uuid: 'root' });
         expect(findTurnToFollow([job('root'), delegated], NOW)?.jobUuid).toBe('root');
+    });
+});
+
+describe('isFirstTurn', () => {
+    it("counts the user's messages, not the agents they started", () => {
+        const child = job('child', { triggered_by_job_uuid: 'one', handoff: true });
+        expect(isFirstTurn([job('one'), child])).toBe(true);
+        expect(isFirstTurn([job('one'), job('two')])).toBe(false);
+        expect(isFirstTurn([])).toBe(false);
     });
 });
 

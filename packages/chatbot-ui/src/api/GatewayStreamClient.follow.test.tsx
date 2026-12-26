@@ -67,6 +67,9 @@ class Platform {
     cursors: Array<string | null> = [];
     cancelled: string[] = [];
     detailReads = 0;
+    /** What the list calls the conversation; the platform names it a moment after its first turn. */
+    title = 'prompt of job-1';
+    listReads = 0;
     mintStatus = 200;
     private entries: Entry[] = [];
     private readers = new Set<Reader>();
@@ -161,7 +164,9 @@ class Platform {
             });
         }
         if (url.startsWith(`${GATEWAY_URL}/v1/user/conversations`)) {
-            return reply(200, { conversations: { items: [], pagination: { total: 0, page: 1, per_page: 20, pages: 0 } } });
+            this.listReads += 1;
+            const items = [{ uuid: CONVERSATION, title: this.title, created_at: iso(NOW), updated_at: iso(NOW) }];
+            return reply(200, { conversations: { items, pagination: { total: 1, page: 1, per_page: 20, pages: 1 } } });
         }
         throw new Error(`unexpected request to ${url}`);
     };
@@ -478,7 +483,7 @@ describe('a copy of the tab that sent the turn', () => {
 describe('ChatbotProvider — opening a conversation whose turn another tab sent', () => {
     let root: Root | null = null;
     let container: HTMLElement | null = null;
-    let state: { isBusy: boolean; answer: any; count: number; questions: unknown };
+    let state: { isBusy: boolean; answer: any; count: number; questions: unknown; titles: string[] };
 
     let actions: ReturnType<typeof useChatActions>;
 
@@ -487,7 +492,9 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         const messages = useChatState(s => s.messages);
         const isBusy = useChatState(s => s.isThinking || s.isResuming);
         const questions = useChatState(s => s.pendingQuestions);
-        state = { isBusy, questions, count: messages.length, answer: messages[messages.length - 1] };
+        const conversations = useChatState(s => s.conversations);
+        const titles = conversations.map(conversation => conversation.title);
+        state = { isBusy, questions, titles, count: messages.length, answer: messages[messages.length - 1] };
         return null;
     };
 
@@ -547,6 +554,27 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => {}, 21_000);
         expect(state.isBusy).toBe(false);
         expect(state.answer.content).toBe('It is an invoice.');
+    });
+
+    it('shows the title the conversation is given after its first turn', async () => {
+        await sendFrom(newTab());
+        await openChat();
+        expect(state.titles).toEqual(['prompt of job-1']);
+        await during(() => platform.publish('end'));
+        // Named after the turn has ended, as the platform does it.
+        platform.title = 'An invoice, read';
+        await during(() => {}, 9_000);
+        expect(state.titles).toEqual(['An invoice, read']);
+    });
+
+    it('reads the list once more, and no oftener, after a later turn', async () => {
+        platform.jobs = [job(EARLIER, { status: 'completed' })];
+        await sendFrom(newTab());
+        await openChat();
+        const before = platform.listReads;
+        await during(() => platform.publish('end'), 9_000);
+        // The list and its starred half.
+        expect(platform.listReads - before).toBe(2);
     });
 
     it('does not take an abandoned run for a running one', async () => {
