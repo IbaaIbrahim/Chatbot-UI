@@ -531,6 +531,33 @@ function keepMatches(items: ConversationSummary[], query: string): ConversationS
     return items.filter(summary => (summary.title || '').toLowerCase().includes(needle));
 }
 
+/**
+ * One group of the list, its newest conversations as the server has them now.
+ *
+ * `page` is the newest of both groups. A conversation it does not hold is older than all
+ * of it, and stays; one that is newer than its oldest, or missing from a whole list, was
+ * deleted or moved to the other group. The same array when nothing changed.
+ */
+export function withNewestPage(
+    shown: ConversationSummary[],
+    newest: ConversationSummary[],
+    page: ConversationSummary[],
+    isWholeList: boolean,
+): ConversationSummary[] {
+    const inPage = new Set(page.map(summary => summary.uuid));
+    const oldest = Math.min(...page.map(summary => Date.parse(summary.updated_at)));
+    const older = isWholeList
+        ? []
+        : shown.filter(summary => !inPage.has(summary.uuid) && Date.parse(summary.updated_at) < oldest);
+    const next = [...newest, ...older];
+    const isSame = next.length === shown.length && next.every((summary, index) => {
+        const before = shown[index];
+        return before.uuid === summary.uuid && before.title === summary.title
+            && before.updated_at === summary.updated_at && before.starred_at === summary.starred_at;
+    });
+    return isSame ? shown : next;
+}
+
 export interface UseConversationsResult {
     /** Recent conversations: the unstarred ones when starring is supported, otherwise all. */
     conversations: ConversationSummary[];
@@ -544,6 +571,11 @@ export interface UseConversationsResult {
     activeConversationId: string | null;
     search: ConversationSearch;
     fetchConversations: () => Promise<void>;
+    /**
+     * Read the newest page again without a loading state, keeping the older
+     * conversations already paged in; resolves to that page.
+     */
+    refreshQuietly: () => Promise<ConversationSummary[]>;
     loadMore: () => Promise<void>;
     /**
      * Load a thread and make it the active one.
@@ -604,6 +636,8 @@ export function useConversations(
     // Which load is the current one. See selectConversation.
     const requestSeq = useRef(0);
     const searchSeq = useRef(0);
+    // Moves with every change the user makes to the list. See refreshQuietly.
+    const localChanges = useRef(0);
 
     const listClient = canListConversations(client) ? client : null;
     const clientCanStar = typeof listClient?.setConversationStarred === 'function';
@@ -632,13 +666,29 @@ export function useConversations(
         }
     }, [listClient]);
 
+    const refreshQuietly = useCallback(async (): Promise<ConversationSummary[]> => {
+        if (!listClient) return [];
+        const changesBefore = localChanges.current;
+        const { items, pagination } = await listClient.getConversations(0, PAGE_SIZE);
+        // The user starred, renamed or deleted one meanwhile: this page may show it as it was.
+        if (changesBefore !== localChanges.current) return items;
+        const isWholeList = items.length >= pagination.total;
+        setStarredConversations(prev => withNewestPage(prev, items.filter(isStarred), items, isWholeList));
+        setConversations(prev => withNewestPage(prev, items.filter(item => !isStarred(item)), items, isWholeList));
+        return items;
+    }, [listClient]);
+
     const loadMore = useCallback(async () => {
         if (!listClient || isLoadingMore || !hasMore) return;
         setIsLoadingMore(true);
         const nextOffset = offset + PAGE_SIZE;
         try {
             const resp = await listClient.getConversations(nextOffset, PAGE_SIZE, { starred: false });
-            setConversations(prev => [...prev, ...resp.items.filter(summary => !isStarred(summary))]);
+            // A conversation that moved up since the first page was read comes again here.
+            setConversations(prev => {
+                const shown = new Set(prev.map(c => c.uuid));
+                return [...prev, ...resp.items.filter(summary => !isStarred(summary) && !shown.has(summary.uuid))];
+            });
             setOffset(nextOffset);
             setTotal(resp.pagination.total);
         } catch (e) {
@@ -697,6 +747,7 @@ export function useConversations(
      * unstarred set, whether or not that thread had been paged in yet.
      */
     const placeConversation = useCallback((summary: ConversationSummary, wasStarred: boolean) => {
+        localChanges.current += 1;
         const starredNow = isStarred(summary);
         setStarredConversations(prev => {
             const others = prev.filter(c => c.uuid !== summary.uuid);
@@ -739,6 +790,7 @@ export function useConversations(
 
     /** Give a thread a new title everywhere it is shown, leaving it where it is. */
     const retitle = useCallback((id: string, title: string) => {
+        localChanges.current += 1;
         const apply = (list: ConversationSummary[]) =>
             list.map(c => (c.uuid === id ? { ...c, title } : c));
         setConversations(apply);
@@ -768,6 +820,7 @@ export function useConversations(
             throw new Error('This client cannot delete conversations.');
         }
         await listClient.deleteConversation(id);
+        localChanges.current += 1;
         const removed = findSummary(id);
         setConversations(prev => prev.filter(c => c.uuid !== id));
         setStarredConversations(prev => prev.filter(c => c.uuid !== id));
@@ -817,6 +870,7 @@ export function useConversations(
         search,
         fetchConversations,
         loadMore,
+        refreshQuietly,
         selectConversation,
         readConversation,
         newChat,
