@@ -45,7 +45,9 @@ export interface ClientToolConfig extends ToolPresentation {
      *    tool result.
      *
      * Always fired on arrival: the run is suspended awaiting the return value,
-     * which is why there is no ``autoRun`` on this side of the union.
+     * which is why there is no ``autoRun`` on this side of the union. In one
+     * tab only, the one that sent the turn: a tab that follows it
+     * (``GatewayStreamClient.followStream``) shows the call and runs nothing.
      */
     run: (input: any, context: ToolCallContext) => any | Promise<any>;
     /**
@@ -76,9 +78,10 @@ export interface ServerToolConfig extends ToolPresentation {
      * Called with the tool's output. Read-only: the job never suspends for a
      * preview, so nothing is waiting on what this returns.
      *
-     * Fired when the ``tool_result`` event arrives (unless
-     * {@link ServerToolConfig.autoRun} is ``false``) and again whenever the
-     * user clicks the step's action, including after a conversation reload.
+     * Fired when the ``tool_result`` event arrives, in the tab that sent the
+     * turn (unless {@link ServerToolConfig.autoRun} is ``false``), and again
+     * whenever the user clicks the step's action, including after a
+     * conversation reload.
      *
      * A JSON-string ``tool_output`` — what a ``BaseTool.execute`` returns —
      * is parsed before the handler sees it; anything unparseable is passed

@@ -202,6 +202,7 @@ export type { TargetAddressSpace } from './common/localNetwork';
 // --- Streaming API clients ---------------------------------------------------
 export { StreamClient } from './api/StreamClient';
 export type { StreamClientConfig, StreamEvent, StreamChatClient, StreamOutcome } from './api/StreamClient';
+export type { FollowedTurn } from './common/runningTurn';
 export { GatewayStreamClient } from './api/GatewayStreamClient';
 export type { GatewayStreamClientConfig, ChatAgent, HostContext, HostContextValue, HostContextProvider } from './api/GatewayStreamClient';
 

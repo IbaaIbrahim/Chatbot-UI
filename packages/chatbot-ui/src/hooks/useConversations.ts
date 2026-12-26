@@ -613,6 +613,11 @@ export interface UseConversationsResult {
     selectConversation: (
         id: string
     ) => Promise<{ messages: MessageProps[]; detail: ConversationDetail } | null>;
+    /**
+     * A thread as the history has it now, touching nothing else: neither which
+     * one is active nor a selection already under way.
+     */
+    readConversation: (id: string) => Promise<{ messages: MessageProps[]; detail: ConversationDetail }>;
     newChat: () => void;
     /** Rejects when the server refuses, and then removes nothing. */
     deleteConversation: (id: string) => Promise<void>;
@@ -699,6 +704,20 @@ export function useConversations(
         }
     }, [listClient, isLoadingMore, hasMore, offset]);
 
+    const readConversation = useCallback(async (
+        id: string
+    ): Promise<{ messages: MessageProps[]; detail: ConversationDetail }> => {
+        if (!listClient) throw new Error('This client cannot read conversations.');
+        const detail: ConversationDetail = await listClient.getConversationDetail(id);
+        const { getLabels, getLanguage } = latestOptions.current;
+        return {
+            messages: jobsToMessageProps(
+                detail.jobs, storageApiUrl, getLabels?.() ?? DEFAULT_LABELS, getLanguage?.()
+            ),
+            detail,
+        };
+    }, [listClient, storageApiUrl]);
+
     const selectConversation = useCallback(async (
         id: string
     ): Promise<{ messages: MessageProps[]; detail: ConversationDetail } | null> => {
@@ -710,24 +729,18 @@ export function useConversations(
         const seq = ++requestSeq.current;
         setIsLoading(true);
         try {
-            const detail: ConversationDetail = await listClient.getConversationDetail(id);
+            const loaded = await readConversation(id);
             if (seq !== requestSeq.current) return null;
             setActiveConversationId(id);
             listClient.setConversationId(id);
-            const { getLabels, getLanguage } = latestOptions.current;
-            return {
-                messages: jobsToMessageProps(
-                    detail.jobs, storageApiUrl, getLabels?.() ?? DEFAULT_LABELS, getLanguage?.()
-                ),
-                detail,
-            };
+            return loaded;
         } catch (e) {
             console.error('[useConversations] failed to load conversation:', e);
             return null;
         } finally {
             if (seq === requestSeq.current) setIsLoading(false);
         }
-    }, [listClient, storageApiUrl]);
+    }, [listClient, readConversation]);
 
     const newChat = useCallback(() => {
         setActiveConversationId(null);
@@ -861,6 +874,7 @@ export function useConversations(
         fetchConversations,
         loadMore,
         selectConversation,
+        readConversation,
         newChat,
         deleteConversation,
         setStarred,
