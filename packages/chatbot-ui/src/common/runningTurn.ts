@@ -77,6 +77,11 @@ export function turnStateOf(jobs: ConversationJob[], jobUuid: string): TurnState
     return job ? stateOf(job) : null;
 }
 
+/** Whether the user has sent this conversation one message so far: its first turn is what names it. */
+export function isFirstTurn(jobs: ConversationJob[]): boolean {
+    return jobs.filter(job => !job.triggered_by_job_uuid).length === 1;
+}
+
 /**
  * The turn to follow in a conversation this tab has just opened, or `null`.
  *
