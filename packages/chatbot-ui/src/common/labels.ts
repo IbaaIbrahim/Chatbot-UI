@@ -217,7 +217,8 @@ export interface ChatLabels extends DeprecatedLabels {
     confirmedExecuting: string;
     cancelled: string;
 
-    // Meta-tool steps: how a central-mode run finds and loads tools and skills.
+    // Meta-tool steps: how a run finds and loads tools and skills, and opens a
+    // file of the conversation again.
     // Shown in place of the generic tool row; see `describeMetaTool`.
     metaSearchingTools: string;
     metaSearchedTools: string;
@@ -231,6 +232,16 @@ export interface ChatLabels extends DeprecatedLabels {
     metaLoadedSkill: string;
     /** `{count}`: tools the platform would not load. Appended in brackets ({@link ChatLabels.parenthetical}). */
     metaRefused: PluralLabel;
+    /** A file being opened, whose name is not known yet. Since 5.2. */
+    metaReadingFile: string;
+    /** `{name}`: the file's name. Since 5.2. */
+    metaReadFile: string;
+    /** A file opened that the platform did not name: its pages were shown already. Since 5.2. */
+    metaReadUnnamedFile: string;
+    /** `{page}`: the one page read. Beside the row's text. Since 5.2. */
+    metaFilePage: string;
+    /** `{first}`, `{last}`: the pages read. Beside the row's text. Since 5.2. */
+    metaFilePages: string;
 
     // The activity section: consecutive thinking, tool calls and sub-agent runs
     // drawn as one collapsible row (`common/activity.ts`). Its finished header
@@ -246,6 +257,8 @@ export interface ChatLabels extends DeprecatedLabels {
     activitySkillLoads: PluralLabel;
     /** `{count}` `load_tool` calls. Was `activityLoadedToolsOne` / `activityLoadedToolsOther`. */
     activityToolLoads: PluralLabel;
+    /** `{count}` `read_file` calls, which may be of one file. Since 5.2. */
+    activityFileReads: PluralLabel;
     /** One call to one tool: `{name}`. Was `activityRanOne`. */
     activityRanTool: string;
     /** One tool, `{count}` calls (two or more): `{name}`, `{count}`. Was `activityRanRepeated`. */
@@ -756,6 +769,8 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameSearchSkills: string;
     /** `load_skill`. */
     toolNameLoadSkill: string;
+    /** `read_file`. Since 5.2. */
+    toolNameReadFile: string;
 }
 
 /** The labels by their current names: {@link ChatLabels} without the deprecated ones. */
@@ -892,11 +907,17 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     metaLoadingSkill: 'Loading skill…',
     metaLoadedSkill: 'Loaded skill · {name}',
     metaRefused: { other: '{count} refused' },
+    metaReadingFile: 'Reading file…',
+    metaReadFile: 'Read file · {name}',
+    metaReadUnnamedFile: 'Read a file',
+    metaFilePage: 'page {page}',
+    metaFilePages: 'pages {first}–{last}',
 
     activityThoughts: { one: 'thought once', other: 'thought {count} times' },
     activitySearches: { one: 'searched once', other: 'searched {count} times' },
     activitySkillLoads: { one: 'loaded a skill', other: 'loaded {count} skills' },
     activityToolLoads: { one: 'loaded tools', other: 'loaded tools {count} times' },
+    activityFileReads: { one: 'read a file', other: 'read files {count} times' },
     activityRanTool: 'ran {name}',
     activityRanToolTimes: { other: 'ran {name} {count} times' },
     activityRanTools: { other: 'ran {count} tools' },
@@ -1197,6 +1218,7 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     toolNameLoadTool: 'Load tools',
     toolNameSearchSkills: 'Search skills',
     toolNameLoadSkill: 'Load skill',
+    toolNameReadFile: 'Read file',
 };
 
 /** A label's name. The deprecated 4.1 names ({@link DeprecatedLabelKey}) are not label names. */

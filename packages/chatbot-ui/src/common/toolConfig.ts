@@ -45,7 +45,9 @@ export interface ClientToolConfig extends ToolPresentation {
      *    tool result.
      *
      * Always fired on arrival: the run is suspended awaiting the return value,
-     * which is why there is no ``autoRun`` on this side of the union.
+     * which is why there is no ``autoRun`` on this side of the union. In one
+     * tab only, the one that sent the turn: a tab that follows it
+     * (``GatewayStreamClient.followStream``) shows the call and runs nothing.
      */
     run: (input: any, context: ToolCallContext) => any | Promise<any>;
     /**
@@ -76,9 +78,10 @@ export interface ServerToolConfig extends ToolPresentation {
      * Called with the tool's output. Read-only: the job never suspends for a
      * preview, so nothing is waiting on what this returns.
      *
-     * Fired when the ``tool_result`` event arrives (unless
-     * {@link ServerToolConfig.autoRun} is ``false``) and again whenever the
-     * user clicks the step's action, including after a conversation reload.
+     * Fired when the ``tool_result`` event arrives, in the tab that sent the
+     * turn (unless {@link ServerToolConfig.autoRun} is ``false``), and again
+     * whenever the user clicks the step's action, including after a
+     * conversation reload.
      *
      * A JSON-string ``tool_output`` — what a ``BaseTool.execute`` returns —
      * is parsed before the handler sees it; anything unparseable is passed
@@ -336,13 +339,15 @@ export const TOOL_NAME_LABELS: Readonly<Record<string, LabelKey>> = Object.freez
     // The platform's meta-tools. A step of one renders as what it did —
     // "Loaded skill · …" — unless the host names the tool itself; see
     // common/metaTools.ts. These names are what the generic row falls back to.
-    // ``tool_search`` and ``load_skill`` are the platform's since ADR-024; the
-    // other three are kept for transcripts from before it.
+    // ``tool_search`` and ``load_skill`` are the platform's since ADR-024, and
+    // ``read_file`` since ADR-025; the other three are kept for transcripts from
+    // before them.
     tool_search: 'toolNameSearchTools',
     search_tools: 'toolNameSearchTools',
     load_tool: 'toolNameLoadTool',
     search_skills: 'toolNameSearchSkills',
     load_skill: 'toolNameLoadSkill',
+    read_file: 'toolNameReadFile',
 } satisfies Record<string, LabelKey>);
 
 /**

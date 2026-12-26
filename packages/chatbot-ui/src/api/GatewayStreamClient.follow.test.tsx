@@ -1,0 +1,602 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as React from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { ChatbotProvider } from '../context/ChatbotContext';
+import { findTurnToFollow, TURN_SILENCE_LIMIT_MS } from '../common/runningTurn';
+import type { ToolConfig } from '../common/toolConfig';
+import { useChatActions, useChatState } from '../store/hooks';
+import { GatewayStreamClient } from './GatewayStreamClient';
+import type { StreamEvent } from './StreamClient';
+import type { ConversationJob, ConversationStep } from './types';
+
+/**
+ * A turn watched from a tab that did not send it: another tab, browser or
+ * device opens the conversation while it runs.
+ *
+ * The platform here is one object that every tab talks to, with the parts of it
+ * that matter: a conversation's stream, read from a cursor and closed by any
+ * terminal entry; a credential that starts where the turn does when the job is
+ * created and at the tail when it is minted later; and one answer per call.
+ */
+
+const GATEWAY_URL = 'https://gateway.test';
+const CONVERSATION = 'conv-1';
+const EARLIER = 'job-0';
+const JOB = 'job-1';
+const NOW = Date.parse('2026-12-26T07:46:00Z');
+
+interface Entry { ms: number; fields: Record<string, unknown> }
+
+interface Reader { deliver: (entry: Entry) => void }
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function job(uuid: string, overrides: Partial<ConversationJob> = {}): ConversationJob {
+    return {
+        uuid,
+        user_prompt: `prompt of ${uuid}`,
+        status: 'processing',
+        total_steps: null,
+        total_input_tokens: null,
+        total_output_tokens: null,
+        total_credits_charged: null,
+        created_at: iso(Date.now()),
+        updated_at: iso(Date.now()),
+        attachments: [],
+        steps: [],
+        ...overrides,
+    };
+}
+
+function llmStep(uuid: string, text: string): ConversationStep {
+    return {
+        uuid, step_type: 'llm_call', step_sequence: 1, status: 'completed', request_message: null,
+        response_payload: { content_blocks: [{ type: 'text', text }] },
+        tool_slug: null, tool_input: null, tool_output: null,
+        input_tokens: 1, output_tokens: 1, credits_charged: 0,
+        started_at: iso(Date.now()), completed_at: iso(Date.now()),
+    };
+}
+
+class Platform {
+    jobs: ConversationJob[] = [];
+    answers: Array<{ jobUuid: string; body: any; status: number }> = [];
+    /** The `Last-Event-ID` of every stream opened, in order. */
+    cursors: Array<string | null> = [];
+    cancelled: string[] = [];
+    detailReads = 0;
+    mintStatus = 200;
+    private entries: Entry[] = [];
+    private readers = new Set<Reader>();
+    private answered = new Set<string>();
+
+    /** Append one entry, as the Orchestrator does, and hand it to whoever is reading. */
+    publish(type: string, payload: Record<string, unknown> = {}, jobUuid = JOB, terminates = true) {
+        // Redis never gives two entries one id; a millisecond apart is enough here.
+        const last = this.entries[this.entries.length - 1]?.ms ?? 0;
+        const entry: Entry = {
+            ms: Math.max(Date.now(), last + 1),
+            fields: {
+                type, job_uuid: jobUuid, step_sequence: '1', payload_json: JSON.stringify(payload),
+                ...(terminates ? {} : { terminates_stream: 'false' }),
+            },
+        };
+        this.entries.push(entry);
+        for (const reader of [...this.readers]) reader.deliver(entry);
+    }
+
+    private get tail(): number {
+        return this.entries[this.entries.length - 1]?.ms ?? 0;
+    }
+
+    private streamUrl(from: number) {
+        return `https://edge.test/v1/stream?from=${from}`;
+    }
+
+    private openStream(url: string, cursor: string | null, signal?: AbortSignal | null): Response {
+        this.cursors.push(cursor);
+        const from = cursor
+            ? Number(cursor.split('|')[0].split('=').pop()!.split('-')[0])
+            : Number(new URL(url).searchParams.get('from'));
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+            start: controller => {
+                const reader: Reader = {
+                    deliver: ({ ms, fields }) => {
+                        const id = `jobs:messages:${CONVERSATION}=${ms}-0|jobs:progress:${CONVERSATION}=${from}-0`;
+                        controller.enqueue(encoder.encode(`id: ${id}\ndata: ${JSON.stringify(fields)}\n\n`));
+                        // Any terminal entry closes the connection, whichever turn's it is.
+                        if (['end', 'error'].includes(String(fields.type)) && fields.terminates_stream !== 'false') {
+                            this.readers.delete(reader);
+                            controller.close();
+                        }
+                    },
+                };
+                this.readers.add(reader);
+                for (const entry of this.entries) {
+                    if (entry.ms > from && this.readers.has(reader)) reader.deliver(entry);
+                }
+                signal?.addEventListener('abort', () => {
+                    if (this.readers.delete(reader)) controller.error(new DOMException('aborted', 'AbortError'));
+                });
+            },
+        });
+        return { ok: true, status: 200, body } as Response;
+    }
+
+    fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = String(input);
+        const reply = (status: number, data?: unknown) =>
+            ({ ok: status < 300, status, json: async () => ({ data }), text: async () => '' }) as Response;
+
+        if (url.startsWith('https://edge.test/')) {
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            return this.openStream(url, headers['Last-Event-ID'] ?? null, init?.signal);
+        }
+        if (url === `${GATEWAY_URL}/v1/user/jobs`) {
+            this.jobs.push(job(JOB));
+            return reply(201, { job: { uuid: JOB, stream_url: this.streamUrl(this.tail) } });
+        }
+        if (url.endsWith('/stream-token')) {
+            return reply(this.mintStatus, { stream: { job_uuid: JOB, stream_url: this.streamUrl(this.tail) } });
+        }
+        if (url.endsWith('/cancel')) {
+            this.cancelled.push(url.split('/').slice(-2)[0]);
+            return reply(202);
+        }
+        if (url.endsWith('/tool-results')) {
+            const body = JSON.parse(String(init?.body));
+            const status = this.answered.has(body.step_uuid) ? 409 : 202;
+            this.answered.add(body.step_uuid);
+            this.answers.push({ jobUuid: url.split('/').slice(-2)[0], body, status });
+            if (status === 202) this.publish('tool_result', { ...body, tool_slug: 'any' });
+            return reply(status);
+        }
+        if (url === `${GATEWAY_URL}/v1/user/conversations/${CONVERSATION}`) {
+            this.detailReads += 1;
+            return reply(200, {
+                conversation: { uuid: CONVERSATION, title: 't', created_at: '', updated_at: '', jobs: structuredClone(this.jobs) },
+            });
+        }
+        if (url.startsWith(`${GATEWAY_URL}/v1/user/conversations`)) {
+            return reply(200, { conversations: { items: [], pagination: { total: 0, page: 1, per_page: 20, pages: 0 } } });
+        }
+        throw new Error(`unexpected request to ${url}`);
+    };
+}
+
+let platform: Platform;
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+/** A tab that has nothing stored: another tab, browser or device. */
+function newTab(tools: Record<string, ToolConfig> = {}, Client = GatewayStreamClient): GatewayStreamClient {
+    const client = new Client({ gatewayUrl: GATEWAY_URL, token: 'user', conversationId: CONVERSATION });
+    client.setTools(tools);
+    return client;
+}
+
+/** Send the turn from one tab; it goes on reading until the turn ends. */
+async function sendFrom(client: GatewayStreamClient) {
+    const onComplete = vi.fn();
+    const onError = vi.fn();
+    void client.sendMessage('hello', () => {}, onComplete, onError);
+    await pass(0);
+    // What the next tab starts from: nothing this one stored.
+    sessionStorage.clear();
+    return { onComplete, onError };
+}
+
+/** Open the conversation in a tab that did not send the turn. */
+function follow(client: GatewayStreamClient) {
+    const events: StreamEvent[] = [];
+    const onError = vi.fn();
+    const turn = findTurnToFollow(platform.jobs, Date.now());
+    expect(turn).not.toBeNull();
+    const outcome = client.followStream(CONVERSATION, turn!, event => events.push(event), onError);
+    const text = () => events.filter(event => event.type === 'token').map(event => event.data.content).join('');
+    return { events, onError, outcome, text };
+}
+
+const clientCall = (stepUuid: string, slug: string) => ({ step_uuid: stepUuid, tool_slug: slug, tool_input: {} });
+
+beforeAll(() => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    sessionStorage.clear();
+    platform = new Platform();
+    vi.stubGlobal('fetch', vi.fn(platform.fetch));
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+describe('followStream — the turn, from its start to its end', () => {
+    it('delivers what the turn did before this tab opened, what it does next, and its end', async () => {
+        // The turn before ended seconds earlier: inside the replay's margin.
+        platform.publish('token', { text: 'old answer' }, EARLIER);
+        platform.publish('end', {}, EARLIER);
+        await pass(5000);
+        const sender = await sendFrom(newTab());
+        platform.publish('token', { text: 'Reading ' });
+        await pass(60_000);
+
+        const second = follow(newTab());
+        await pass(2000);
+        expect(second.text()).toBe('Reading ');
+
+        platform.publish('token', { text: 'the file.' });
+        platform.publish('end');
+        expect(await second.outcome).toBe('completed');
+        expect(second.text()).toBe('Reading the file.');
+        expect(second.events.every(event => event.data.job_uuid === JOB)).toBe(true);
+        expect(second.onError).not.toHaveBeenCalled();
+        // From before the job's row, not from the tail its credential names.
+        expect(platform.cursors[1]).toBe(`${NOW + 5000 - 60_000}-0`);
+        await pass(0);
+        expect(sender.onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports the run's own failure, and a delegated child's end as no end", async () => {
+        await sendFrom(newTab());
+        const second = follow(newTab());
+        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'child' });
+        platform.publish('end', {}, 'child', false);
+        await pass(0);
+        expect(second.events.map(event => event.type)).toEqual(['sub_agent_started']);
+
+        platform.publish('error', { error_message: 'The model refused.' });
+        expect(await second.outcome).toBe('errored');
+        expect(second.onError.mock.calls[0][0].message).toBe('The model refused.');
+    });
+
+    it('stores nothing a reload would take for its own turn', async () => {
+        await sendFrom(newTab());
+        const client = newTab();
+        follow(client);
+        await pass(0);
+        client.setConversationId(CONVERSATION);
+        expect(client.hasLiveTurn(CONVERSATION)).toBe(false);
+        expect(JSON.parse(sessionStorage.getItem('chatbot-ui.active-session')!).liveTurns).toEqual({});
+    });
+
+    it('stops when the user leaves the conversation, and starts over when they come back', async () => {
+        await sendFrom(newTab());
+        platform.publish('token', { text: 'one ' });
+        const client = newTab();
+        const first = follow(client);
+        await pass(0);
+        client.parkStream(CONVERSATION);
+        expect(await first.outcome).toBe('aborted');
+
+        platform.publish('token', { text: 'two' });
+        const again = follow(client);
+        await pass(0);
+        expect(first.text()).toBe('one ');
+        expect(again.text()).toBe('one two');
+    });
+
+    it('has nothing to follow with when the gateway gives no credential', async () => {
+        await sendFrom(newTab());
+        platform.mintStatus = 404;
+        expect(await follow(newTab()).outcome).toBe('expired');
+    });
+});
+
+describe('followStream — what ends it when the stream does not', () => {
+    it('leaves the history alone while the stream talks', async () => {
+        await sendFrom(newTab());
+        follow(newTab());
+        for (let elapsed = 0; elapsed < 120_000; elapsed += 10_000) {
+            platform.publish('token', { text: '.' });
+            await pass(10_000);
+        }
+        expect(platform.detailReads).toBe(0);
+        await pass(20_000);
+        expect(platform.detailReads).toBe(1);
+    });
+
+    it('is settled once the history says the turn is over', async () => {
+        await sendFrom(newTab());
+        const second = follow(newTab());
+        await pass(60_000);
+        // Closed out where this conversation's stream does not carry the news.
+        platform.jobs[0].status = 'expired';
+        await pass(5 * 60_000);
+        expect(await second.outcome).toBe('settled');
+        expect(second.onError).not.toHaveBeenCalled();
+    });
+
+    it('is stalled when a lost run leaves its row "processing"', async () => {
+        await sendFrom(newTab());
+        platform.publish('token', { text: 'half an ans' });
+        const second = follow(newTab());
+        await pass(TURN_SILENCE_LIMIT_MS + 5 * 60_000);
+        expect(await second.outcome).toBe('stalled');
+        expect(second.onError).not.toHaveBeenCalled();
+    });
+});
+
+describe('client tools with two tabs listening', () => {
+    const tool = () => vi.fn(async () => ({ applied: true }));
+
+    it('runs each call once, in the tab that sent the turn', async () => {
+        const inSender = tool();
+        const inSecond = tool();
+        await sendFrom(newTab({ apply_change: { run: inSender } }));
+        // One call from before the second tab opened, and one it sees live.
+        inSender.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ applied: true }), 30_000)));
+        platform.publish('client_tool_call', clientCall('step-1', 'apply_change'));
+        const second = follow(newTab({ apply_change: { run: inSecond } }));
+        await pass(31_000);
+        platform.publish('client_tool_call', clientCall('step-2', 'apply_change'));
+        await pass(10_000);
+
+        expect(inSender).toHaveBeenCalledTimes(2);
+        expect(inSecond).not.toHaveBeenCalled();
+        expect(platform.answers.map(answer => [answer.body.step_uuid, answer.status])).toEqual([
+            ['step-1', 202], ['step-2', 202],
+        ]);
+        // The second tab draws them all the same, and learns how they ended.
+        const calls = second.events.filter(event => event.type === 'client_tool_call');
+        expect(calls.map(event => event.data.runs_elsewhere)).toEqual([true, true]);
+        expect(second.events.filter(event => event.type === 'tool_result')).toHaveLength(2);
+    });
+
+    it('asks a questionnaire in both, and answers it once', async () => {
+        const inSender = vi.fn(() => new Promise(() => {}));
+        const inSecond = vi.fn(async () => 'blue');
+        await sendFrom(newTab({ ask_user_questions: { run: inSender } }));
+        platform.publish('client_tool_call', clientCall('step-1', 'ask_user_questions'));
+        follow(newTab({ ask_user_questions: { run: inSecond } }));
+        await pass(5000);
+        expect(inSender).toHaveBeenCalledTimes(1);
+        expect(inSecond).toHaveBeenCalledTimes(1);
+        expect(platform.answers).toMatchObject([{ jobUuid: JOB, status: 202, body: { tool_output: 'blue' } }]);
+    });
+
+    it('does not ask a questionnaire that was answered before the tab opened', async () => {
+        const inSecond = vi.fn();
+        await sendFrom(newTab({ ask_user_questions: { run: async () => 'blue' } }));
+        platform.publish('client_tool_call', clientCall('step-1', 'ask_user_questions'));
+        await pass(100);
+        follow(newTab({ ask_user_questions: { run: inSecond } }));
+        await pass(5000);
+        expect(inSecond).not.toHaveBeenCalled();
+    });
+
+    it("leaves alone a call from a turn another tab sent, its sub-agents' included", async () => {
+        const run = tool();
+        await sendFrom(newTab({ apply_change: { run } }));
+        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'other-child' }, 'other-job');
+        platform.publish('client_tool_call', clientCall('step-1', 'apply_change'), 'other-job');
+        platform.publish('client_tool_call', clientCall('step-2', 'apply_change'), 'other-child');
+        await pass(100);
+        expect(run).not.toHaveBeenCalled();
+
+        // Its own sub-agent's calls are its own.
+        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'child' });
+        platform.publish('client_tool_call', clientCall('step-3', 'apply_change'), 'child');
+        await pass(100);
+        expect(platform.answers.map(answer => answer.jobUuid)).toEqual(['child']);
+    });
+
+    it('opens a preview by itself only in the tab that sent the turn', async () => {
+        const inSender = vi.fn();
+        const inSecond = vi.fn();
+        await sendFrom(newTab({ report: { preview: inSender } }));
+        const client = newTab({ report: { preview: inSecond } });
+        follow(client);
+        platform.publish('tool_result', { step_uuid: 'step-1', tool_slug: 'report', status: 'completed', tool_output: '{"rows":2}' });
+        await pass(100);
+        expect(inSender).toHaveBeenCalledTimes(1);
+        expect(inSecond).not.toHaveBeenCalled();
+        // The step's own action still has the result to open.
+        expect(client.getStepOutput('step-1')).toEqual({ rows: 2 });
+    });
+});
+
+describe('a copy of the tab that sent the turn', () => {
+    /** The browser's locks, for pages that are copies of the module. */
+    function shareLocks() {
+        const taken = new Set<string>();
+        const request = (name: string, { signal }: { signal: AbortSignal }, hold: () => Promise<void>) => {
+            if (!taken.has(name)) {
+                taken.add(name);
+                return hold();
+            }
+            return new Promise((_, reject) => {
+                signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+            });
+        };
+        vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request } }));
+        return { closePage: () => taken.clear() };
+    }
+
+    async function pageWith(stored: string, run: () => unknown) {
+        sessionStorage.setItem('chatbot-ui.active-session', stored);
+        vi.resetModules();
+        const { GatewayStreamClient: PageClient } = await import('./GatewayStreamClient');
+        return newTab({ apply_change: { run } }, PageClient as typeof GatewayStreamClient);
+    }
+
+    async function sendAndCopyStorage(run: () => unknown): Promise<string> {
+        const sender = newTab({ apply_change: { run } });
+        void sender.sendMessage('hello', () => {}, () => {}, () => {});
+        await pass(0);
+        return sessionStorage.getItem('chatbot-ui.active-session')!;
+    }
+
+    it('follows, although it holds the same credential, and runs nothing', async () => {
+        shareLocks();
+        const inSender = vi.fn(() => new Promise(() => {}));
+        const inCopy = tool();
+        const copy = await pageWith(await sendAndCopyStorage(inSender), inCopy);
+        expect(copy.hasLiveTurn(CONVERSATION)).toBe(true);
+
+        const events: StreamEvent[] = [];
+        const outcome = copy.resumeStream(CONVERSATION, event => events.push(event), () => {});
+        await pass(3000);
+        platform.publish('client_tool_call', clientCall('step-1', 'apply_change'));
+        await pass(5000);
+        expect(inSender).toHaveBeenCalledTimes(1);
+        expect(inCopy).not.toHaveBeenCalled();
+        expect(events.map(event => event.type)).toEqual(['client_tool_call']);
+
+        platform.publish('end');
+        expect(await outcome).toBe('completed');
+    });
+
+    it('is the tab itself after a reload, and runs what is still waiting', async () => {
+        const browser = shareLocks();
+        const beforeReload = vi.fn(() => new Promise(() => {}));
+        const stored = await sendAndCopyStorage(beforeReload);
+        platform.publish('client_tool_call', clientCall('step-1', 'apply_change'));
+        await pass(100);
+        browser.closePage();
+
+        const afterReload = tool();
+        const reloaded = await pageWith(stored, afterReload);
+        void reloaded.resumeStream(CONVERSATION, () => {}, () => {});
+        await pass(5000);
+        expect(afterReload).toHaveBeenCalledTimes(1);
+        expect(platform.answers).toMatchObject([{ status: 202, body: { step_uuid: 'step-1' } }]);
+    });
+
+    const tool = () => vi.fn(async () => ({ applied: true }));
+});
+
+describe('ChatbotProvider — opening a conversation whose turn another tab sent', () => {
+    let root: Root | null = null;
+    let container: HTMLElement | null = null;
+    let state: { isBusy: boolean; answer: any; count: number; questions: unknown };
+
+    let actions: ReturnType<typeof useChatActions>;
+
+    const Probe: React.FC = () => {
+        actions = useChatActions();
+        const messages = useChatState(s => s.messages);
+        const isBusy = useChatState(s => s.isThinking || s.isResuming);
+        const questions = useChatState(s => s.pendingQuestions);
+        state = { isBusy, questions, count: messages.length, answer: messages[messages.length - 1] };
+        return null;
+    };
+
+    async function openChat() {
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        const client = newTab();
+        await act(async () => {
+            root!.render(<ChatbotProvider client={client}><Probe /></ChatbotProvider>);
+            await pass(0);
+        });
+    }
+
+    const during = (work: () => void, ms = 0) => act(async () => {
+        work();
+        await pass(ms);
+    });
+
+    afterEach(() => {
+        act(() => root?.unmount());
+        container?.remove();
+        root = null;
+        container = null;
+    });
+
+    it('shows the running step, then the answer, and ends with the run', async () => {
+        await sendFrom(newTab());
+        platform.publish('tool_request', { step_uuid: 'step-1', tool_slug: 'analyze_file', tool_input: {} });
+        platform.jobs[0].steps = [{
+            ...llmStep('step-1', ''), step_type: 'tool_call', tool_slug: 'analyze_file', status: 'running', dispatch_mode: 'kafka',
+        }];
+        await openChat();
+        expect(state.isBusy).toBe(true);
+        expect(state.answer.steps).toMatchObject([{ toolSlug: 'analyze_file', toolStatus: 'running' }]);
+
+        await during(() => {
+            platform.publish('tool_result', { step_uuid: 'step-1', tool_slug: 'analyze_file', status: 'completed', tool_output: '{}' });
+            platform.publish('token', { text: 'It is an invoice.' });
+        });
+        expect(state.answer).toMatchObject({ id: `${JOB}-assistant`, content: 'It is an invoice.' });
+        expect(state.answer.steps[0].toolStatus).toBe('completed');
+        expect(state.isBusy).toBe(true);
+
+        await during(() => platform.publish('end'));
+        expect(state.isBusy).toBe(false);
+        // One question and one answer, and the history was read once.
+        expect(state.count).toBe(2);
+        expect(platform.detailReads).toBe(1);
+    });
+
+    it('reads the conversation again when the turn is over and its stream never said so', async () => {
+        await sendFrom(newTab());
+        await openChat();
+        expect(state.isBusy).toBe(true);
+        platform.jobs[0] = { ...platform.jobs[0], status: 'completed', steps: [llmStep('step-1', 'It is an invoice.')] };
+        await during(() => {}, 21_000);
+        expect(state.isBusy).toBe(false);
+        expect(state.answer.content).toBe('It is an invoice.');
+    });
+
+    it('does not take an abandoned run for a running one', async () => {
+        const longAgo = iso(NOW - TURN_SILENCE_LIMIT_MS - 60_000);
+        platform.jobs = [job(JOB, { created_at: longAgo, updated_at: longAgo })];
+        await openChat();
+        expect(state.isBusy).toBe(false);
+        expect(platform.cursors).toEqual([]);
+    });
+
+    it('takes the questionnaire down once it is answered in the other tab', async () => {
+        let answer: (value: string) => void = () => {};
+        await sendFrom(newTab({ ask_user_questions: { run: () => new Promise(resolve => { answer = resolve; }) } }));
+        platform.publish('client_tool_call', {
+            step_uuid: 'step-1', tool_slug: 'ask_user_questions', tool_input: { questions: [{ question: 'Which?' }] },
+        });
+        await openChat();
+        await during(() => {}, 1500);
+        expect(state.questions).toEqual([{ question: 'Which?' }]);
+        await during(() => answer('blue'));
+        expect(state.questions).toBeNull();
+        expect(state.isBusy).toBe(true);
+    });
+
+    it('stops the turn from here, and says so on that turn alone', async () => {
+        await sendFrom(newTab());
+        platform.publish('token', { text: 'It is' });
+        await openChat();
+        await during(() => { void actions.stopTurn(); });
+        expect(platform.cancelled).toEqual([JOB]);
+        expect(state.isBusy).toBe(true);
+        await during(() => platform.publish('end'));
+        expect(state.isBusy).toBe(false);
+        expect(state.answer.content).toBe('It is\n\n_Stopped._');
+
+        // The next turn is this tab's own, and nobody stopped it.
+        await during(() => { void actions.sendMessage('go on'); });
+        await during(() => {
+            platform.publish('token', { text: 'An invoice.' });
+            platform.publish('end');
+        });
+        expect(state.answer.content).toBe('An invoice.');
+    });
+
+    it('offers no Retry for a failed turn it did not send', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await sendFrom(newTab());
+        await openChat();
+        await during(() => platform.publish('error', { error_message: 'The model refused.' }));
+        expect(state.isBusy).toBe(false);
+        expect(state.answer.steps).toMatchObject([{ type: 'error', recovery: null }]);
+    });
+});

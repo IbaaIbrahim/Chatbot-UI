@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { StreamChatClient, StreamEvent } from '../api/StreamClient';
+import { StreamChatClient, StreamEvent, StreamOutcome } from '../api/StreamClient';
 import { MessageProps, MessageStep, type LocalizedText } from '../components/MessageBubble/MessageBubble';
 import { AttachedFile, ContextFigures, RunUsage, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
 import { turnUsage } from '../common/usageSummary';
@@ -10,6 +10,7 @@ import { StepPath, appendStepAt, appendTextAt, patchStepAt } from './subAgentSte
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
+import type { FollowedTurn } from '../common/runningTurn';
 
 export interface UseStreamChatOptions {
     client: StreamChatClient | null;
@@ -126,13 +127,11 @@ const NON_RETRYABLE_ERROR_PATTERNS: RegExp[] = [
  * advice that was wrong for this class of error.
  */
 /**
- * Shown when a turn is still running but this page can no longer watch it.
- *
- * A stream token lives for 30 minutes while the events behind it are retained
- * for a day, so a reload late into a long turn has no usable credential and no
- * way to mint another. Nothing has failed, which is why this is not phrased as
- * an error and why retrying is not suggested — the run is still going and its
- * output will be in the transcript once it finishes.
+ * Shown when a turn is still running, as far as anyone can tell, but this page
+ * can no longer watch it: the stream is out of reach, or it has carried nothing
+ * for longer than a live run stays silent. Nothing has failed, which is why
+ * this is not phrased as an error and why retrying is not suggested — if the
+ * run is still going, its output will be in the transcript once it finishes.
  */
 /**
  * Shown in place of the rest of an answer the user chose to stop: the label
@@ -334,8 +333,11 @@ export const useStreamChat = ({
      *
      * The per-turn state lives in the closure rather than in a ref, so two
      * bubbles can never share a sub-agent path map.
+     *
+     * ``canRetry`` is false for a turn another tab sent: what "Retry" sends
+     * again is what *this* tab sent last, which is not that turn.
      */
-    const buildStreamHandlers = React.useCallback((assistantId: string) => {
+    const buildStreamHandlers = React.useCallback((assistantId: string, canRetry = true) => {
         // Which block each job's events belong in. The turn's own job is not in
         // here — an unknown job uuid means the root, which is also the correct
         // answer for every stream that has no sub-agents in it.
@@ -591,7 +593,8 @@ export const useStreamChat = ({
             // ack immediately (fire-and-forget preview), so they land as
             // 'completed'. Interactive tools that wait for user input (e.g.
             // ask_user_questions, whose form renders separately) stay 'running'
-            // until the resume tool_result flips them to 'completed'.
+            // until the resume tool_result flips them to 'completed' — and so
+            // does a call another tab runs, whose outcome only that result says.
             //
             // A host request from before ADR-024 (the reserved
             // ``__host_request`` slug) draws nothing, as it never did: the
@@ -600,15 +603,15 @@ export const useStreamChat = ({
                 const { step_uuid, tool_slug, tool_name, tool_input } = event.data?.payload ?? {};
                 console.debug('[useStreamChat] client_tool_call', { step_uuid, tool_slug, tool_input, hasHandler: Boolean(tools?.[tool_slug ?? '']) });
                 if (step_uuid && tool_slug) {
-                    const isInteractive = tool_slug === 'ask_user_questions';
+                    const isPending = tool_slug === 'ask_user_questions' || Boolean(event.data?.runs_elsewhere);
                     editSteps(steps => appendStepAt(steps, pathFor(event), {
                         id: step_uuid,
                         type: 'tool-call',
                         toolName: tool_name || undefined,
                         toolSlug: tool_slug,
                         toolArgs: tool_input,
-                        toolStatus: isInteractive ? 'running' : 'completed',
-                        ...(isInteractive ? {} : { toolResult: { status: 'previewed' } }),
+                        toolStatus: isPending ? 'running' : 'completed',
+                        ...(isPending ? {} : { toolResult: { status: 'previewed' } }),
                     }));
                 }
             }
@@ -903,7 +906,7 @@ export const useStreamChat = ({
                             localizedContent: ({ format }) => describeStreamError(error, format.labels, format.locale),
                             recovery: producedSomething
                                 ? ('continue' as const)
-                                : ('retry' as const),
+                                : canRetry ? ('retry' as const) : null,
                         },
                     ],
                 };
@@ -995,7 +998,12 @@ export const useStreamChat = ({
     }, [client, isThinking, buildStreamHandlers, tools, updateAssistantContent, currentLabels]);
 
     /**
-     * Re-attach to a turn that is still running and let the replay rebuild it.
+     * Show a turn that is already running, from the replay of its stream.
+     *
+     * ``read`` opens the stream: this tab's own turn re-opened
+     * ({@link resumeTurn}), or another's followed ({@link followTurn}).
+     * ``readAgain`` replaces the transcript from history, for a turn that is
+     * over without its stream having said how.
      *
      * ``assistantMessageId`` is the bubble the history read already rendered for
      * that turn, and this **clears** it rather than appending to it. Both halves
@@ -1016,12 +1024,14 @@ export const useStreamChat = ({
      * would let a resumed turn lock the only input in the UI — and with one flag
      * the send teardown and this setup would overwrite each other.
      */
-    const resumeTurn = React.useCallback(async (
-        conversationId: string,
+    const watchTurn = React.useCallback(async (
         assistantMessageId: string,
+        read: (
+            onEvent: (event: StreamEvent) => void,
+            onError: (error: Error) => void,
+        ) => Promise<StreamOutcome>,
+        { canRetry, readAgain }: { canRetry: boolean; readAgain?: () => Promise<void> },
     ) => {
-        if (!client?.resumeStream || !client.hasLiveTurn?.(conversationId)) return;
-
         // A turn that reloaded before producing anything has no bubble at all —
         // jobsToMessageProps omits an assistant message with no text and no
         // steps — so make sure there is somewhere for the replay, or the notice,
@@ -1045,7 +1055,7 @@ export const useStreamChat = ({
         // attachment metadata is already in the history-built user message.
         currentUserMessageIdRef.current = null;
 
-        const handlers = buildStreamHandlers(assistantMessageId);
+        const handlers = buildStreamHandlers(assistantMessageId, canRetry);
 
         // Blank the bubble on the first frame, not before it.
         //
@@ -1073,10 +1083,12 @@ export const useStreamChat = ({
         const seq = ++resumeSeq.current;
         setIsResuming(true);
         try {
-            const outcome = await client.resumeStream(
-                conversationId, clearOnFirstFrame, handlers.handleError
-            );
-            if (outcome === 'expired' || outcome === 'stalled') {
+            const outcome = await read(clearOnFirstFrame, handlers.handleError);
+            if (outcome === 'settled') {
+                // Inside the busy state, so the composer cannot send into a
+                // transcript that is about to be replaced.
+                await readAgain?.();
+            } else if (outcome === 'expired' || outcome === 'stalled') {
                 // Not describeStreamError: nothing failed. The turn is still
                 // running on the server, this page just can no longer watch it.
                 updateAssistantContent(assistantMessageId, (prev) =>
@@ -1088,15 +1100,51 @@ export const useStreamChat = ({
             // finishing later must not clear the indicator that belongs to the
             // resume that replaced it.
             if (seq === resumeSeq.current) {
+                // The user stopped it from here: say so, as the send path does,
+                // and do not leave the flag for the next turn to report.
+                if (stoppingRef.current) {
+                    updateAssistantContent(assistantMessageId, (prev) =>
+                        (prev ? prev + '\n\n' : '') + `_${currentLabels().stoppedNotice.trim()}_`
+                    );
+                }
+                stoppingRef.current = false;
                 setIsResuming(false);
                 setIsStopping(false);
                 assistantIdRef.current = null;
             }
         }
     }, [
-        client, buildStreamHandlers, tools,
+        buildStreamHandlers, tools,
         updateAssistantContent, currentLabels,
     ]);
+
+    /** Re-attach to a turn this tab sent, after a reload or a switch away. */
+    const resumeTurn = React.useCallback(async (
+        conversationId: string,
+        assistantMessageId: string,
+        readAgain?: () => Promise<void>,
+    ) => {
+        if (!client?.resumeStream || !client.hasLiveTurn?.(conversationId)) return;
+        await watchTurn(
+            assistantMessageId,
+            (onStreamEvent, onError) => client.resumeStream!(conversationId, onStreamEvent, onError),
+            { canRetry: true, readAgain },
+        );
+    }, [client, watchTurn]);
+
+    /** Follow a turn another tab, browser or device sent. */
+    const followTurn = React.useCallback(async (
+        conversationId: string,
+        turn: FollowedTurn,
+        readAgain?: () => Promise<void>,
+    ) => {
+        if (!client?.followStream) return;
+        await watchTurn(
+            `${turn.jobUuid}-assistant`,
+            (onStreamEvent, onError) => client.followStream!(conversationId, turn, onStreamEvent, onError),
+            { canRetry: false, readAgain },
+        );
+    }, [client, watchTurn]);
 
     /**
      * Ask the server to stop the turn in progress.
@@ -1284,6 +1332,7 @@ export const useStreamChat = ({
         isStopping,
         sendMessage,
         resumeTurn,
+        followTurn,
         retryTurn,
         continueTurn,
         stopTurn,

@@ -1,6 +1,7 @@
 import { netFetch } from '../common/localNetwork';
 import { labelledError } from '../common/i18n';
 import type { SendMessageOptions } from './types';
+import type { FollowedTurn } from '../common/runningTurn';
 
 export interface StreamEvent {
     type: string;
@@ -37,12 +38,12 @@ export interface StreamChatClient {
     parkStream?(conversationId: string): void;
 
     /**
-     * Whether this conversation's turn can still be re-opened.
+     * Whether this conversation has a turn of this tab's own to re-open.
      *
      * The answer is about the *credential*, not about the job: a stream token
-     * expires long before a job row does, so a client that no longer holds a
-     * usable one cannot resume however live the run is. Callers use this to
-     * decide whether to raise a spinner at all.
+     * expires long before a job row does, and a turn another tab sent has none
+     * here. Without one the turn is not resumed, it is followed
+     * ({@link followStream}).
      */
     hasLiveTurn?(conversationId: string): boolean;
 
@@ -57,6 +58,22 @@ export interface StreamChatClient {
      */
     resumeStream?(
         conversationId: string,
+        onEvent: (event: StreamEvent) => void,
+        onError: (error: Error) => void,
+    ): Promise<StreamOutcome>;
+
+    /**
+     * Follow a turn another tab, browser or device sent, from its start to its
+     * end, without running its client tools.
+     *
+     * Always comes back: ``settled`` when the turn turned out to be over with
+     * nothing on the stream to say so — the caller reads the conversation again
+     * — and ``stalled`` when it has shown no sign of life for too long to be
+     * believed.
+     */
+    followStream?(
+        conversationId: string,
+        turn: FollowedTurn,
         onEvent: (event: StreamEvent) => void,
         onError: (error: Error) => void,
     ): Promise<StreamOutcome>;
@@ -104,6 +121,8 @@ export type StreamOutcome =
     | 'errored'
     | 'expired'
     | 'stalled'
+    /** Followed turns only: over, by the conversation's history and not by the stream. */
+    | 'settled'
     | 'aborted';
 
 export interface StreamClientConfig {

@@ -98,6 +98,19 @@ describe('summarizeActivity', () => {
         expect(summarizeActivity(steps, DEFAULT_LABELS)).toBe('Thought once · searched 2 times');
     });
 
+    it('counts the files read, after the loads and before the tools it ran', () => {
+        const read = () => call('read_file', { toolArgs: { file_id: 'f1', pages: '2-4' } });
+
+        expect(summarizeActivity([thought(), read()], DEFAULT_LABELS)).toBe('Thought once · read a file');
+        expect(summarizeActivity([call('web_search'), read(), call('load_skill'), read()], DEFAULT_LABELS))
+            .toBe('Loaded a skill · read files 2 times · ran Web search');
+    });
+
+    it('counts a refused read as a read and as failed', () => {
+        expect(summarizeActivity([thought(), call('read_file', { toolStatus: 'failed' })], DEFAULT_LABELS))
+            .toBe('Thought once · read a file · 1 failed');
+    });
+
     it('names sub-agents and says how many steps failed', () => {
         const agent: MessageStep = { id: 'sa', type: 'sub-agent', agentName: 'Checklist Builder', toolStatus: 'completed' };
         const steps = [agent, call('generate_checklist', { toolStatus: 'failed' }), call('load_tool')];
@@ -118,6 +131,15 @@ describe('describeLatestActivity', () => {
         const steps = [thought(), call('search_skills', { toolStatus: 'running', toolArgs: { query: 'inspections list' } })];
 
         expect(describeLatestActivity(steps, DEFAULT_LABELS)).toEqual({ text: 'Searching skills…', detail: '“inspections list”' });
+    });
+
+    it('says which file was read, and which pages of it', () => {
+        const file = { type: 'file_ref', file_id: 'f1', name: 'report.pdf', page_count: 9, first: 2, last: 4 };
+        const running = call('read_file', { toolStatus: 'running', toolArgs: { file_id: 'f1', pages: '2-4' } });
+        const done = call('read_file', { toolArgs: { file_id: 'f1', pages: '2-4' }, toolResult: [file] });
+
+        expect(describeLatestActivity([thought(), running], DEFAULT_LABELS)).toEqual({ text: 'Reading file…', detail: 'pages 2–4' });
+        expect(describeLatestActivity([thought(), done], DEFAULT_LABELS)).toEqual({ text: 'Read file · report.pdf', detail: 'pages 2–4' });
     });
 
     it('shows the latest line of a thought being written', () => {
