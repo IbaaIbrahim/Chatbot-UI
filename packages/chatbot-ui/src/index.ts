@@ -278,13 +278,7 @@ export type {
 } from './api/types';
 export { ConversationClient } from './api/ConversationClient';
 export type { GatewayError } from './api/ConversationClient';
-export {
-    useConversations,
-    hasPendingClientToolCall,
-    findPendingClientToolCalls,
-    collectPendingApprovals,
-} from './hooks/useConversations';
-export type {
-    UseConversationsResult,
-    PendingClientToolCall,
-} from './hooks/useConversations';
+export { useConversations, collectPendingApprovals } from './hooks/useConversations';
+export type { UseConversationsResult } from './hooks/useConversations';
+export { hasPendingClientToolCall, findPendingClientToolCalls } from './common/pendingCalls';
+export type { PendingClientToolCall } from './common/pendingCalls';

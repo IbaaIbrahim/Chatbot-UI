@@ -377,12 +377,22 @@ export interface ConversationStep {
      * Worth reading only in combination with ``status``: a ``client`` step still
      * ``running`` is a call *this page* has not answered, which is a different
      * situation from a worker call in flight even though both look identical
-     * without this field. A ``harness`` step still ``running`` may be waiting
+     * without this field. (Since 2026-12-10 such a step is ``waiting``, and
+     * ``waiting_for`` says so.) A ``harness`` step still ``running`` may be waiting
      * on this browser too — for the answer to a host request — but that is not
      * a call the transcript can answer: the platform times it out by itself and
      * carries on with its own half. ``null`` on every non-tool step.
      */
     dispatch_mode?: string | null;
+    /**
+     * What a ``waiting`` step waits for: ``approval``, ``sign_in``,
+     * ``client_tool``, ``input_required``, ``server_task`` or
+     * ``operator_action``. Kept once the call settles, so only ``status`` says
+     * that it still waits. Absent from a platform older than 2026-12-10.
+     */
+    waiting_for?: string | null;
+    /** For a held call, its approval's uuid, as ``pending_approvals`` names it. */
+    waiting_ref?: string | null;
     input_tokens: number;
     output_tokens: number;
     credits_charged: number;
@@ -405,11 +415,12 @@ export interface ConversationAgent {
 /**
  * A tool call a run is holding until the user decides (ADR-006).
  *
- * Carried on history because a held call writes **no step row** — the tool has
- * not run, and a row would say it had. The live ``approval_request`` event is a
- * one-time announcement, so a page that reloads, a second tab, or a run whose
- * gate opened after the stream token expired has nothing else to render, and
- * the thread reads as finished while the run sits suspended.
+ * Carried on history because the live ``approval_request`` event is a one-time
+ * announcement: a page that reloads, a second tab, or a run whose gate opened
+ * after the stream token expired draws the card from this. The held call is
+ * also a ``waiting`` step whose ``waiting_ref`` is this ``approval_uuid``, and
+ * the card is drawn in its place. A check-in has no step, and neither had a
+ * held call before 2026-12-10.
  */
 export interface PendingApproval {
     /** Correlation key to POST back with the verdict. */

@@ -63,6 +63,7 @@ function llmStep(uuid: string, text: string): ConversationStep {
 class Platform {
     jobs: ConversationJob[] = [];
     answers: Array<{ jobUuid: string; body: any; status: number }> = [];
+    approvals: Array<{ jobUuid: string; body: any }> = [];
     /** The `Last-Event-ID` of every stream opened, in order. */
     cursors: Array<string | null> = [];
     cancelled: string[] = [];
@@ -88,6 +89,11 @@ class Platform {
         };
         this.entries.push(entry);
         for (const reader of [...this.readers]) reader.deliver(entry);
+    }
+
+    /** What Redis does a day after the last entry. */
+    deleteStream() {
+        this.entries = [];
     }
 
     private get tail(): number {
@@ -156,6 +162,10 @@ class Platform {
             this.answers.push({ jobUuid: url.split('/').slice(-2)[0], body, status });
             if (status === 202) this.publish('tool_result', { ...body, tool_slug: 'any' });
             return reply(status);
+        }
+        if (url.endsWith('/tool-approvals')) {
+            this.approvals.push({ jobUuid: url.split('/').slice(-2)[0], body: JSON.parse(String(init?.body)) });
+            return reply(202);
         }
         if (url === `${GATEWAY_URL}/v1/user/conversations/${CONVERSATION}`) {
             this.detailReads += 1;
@@ -483,7 +493,9 @@ describe('a copy of the tab that sent the turn', () => {
 describe('ChatbotProvider — opening a conversation whose turn another tab sent', () => {
     let root: Root | null = null;
     let container: HTMLElement | null = null;
-    let state: { isBusy: boolean; answer: any; count: number; questions: unknown; titles: string[] };
+    let state: {
+        isBusy: boolean; answer: any; count: number; questions: unknown; titles: string[]; isStale: boolean;
+    };
 
     let actions: ReturnType<typeof useChatActions>;
 
@@ -494,17 +506,18 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         const questions = useChatState(s => s.pendingQuestions);
         const conversations = useChatState(s => s.conversations);
         const titles = conversations.map(conversation => conversation.title);
-        state = { isBusy, questions, titles, count: messages.length, answer: messages[messages.length - 1] };
+        const isStale = useChatState(s => s.staleClientCall);
+        const answer = messages[messages.length - 1];
+        state = { isBusy, questions, titles, isStale, count: messages.length, answer };
         return null;
     };
 
-    async function openChat() {
+    async function openChat(tools: Record<string, ToolConfig> = {}, client = newTab()) {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
-        const client = newTab();
         await act(async () => {
-            root!.render(<ChatbotProvider client={client}><Probe /></ChatbotProvider>);
+            root!.render(<ChatbotProvider client={client} tools={tools}><Probe /></ChatbotProvider>);
             await pass(0);
         });
     }
@@ -597,6 +610,125 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => answer('blue'));
         expect(state.questions).toBeNull();
         expect(state.isBusy).toBe(true);
+    });
+
+    describe('a call still waiting', () => {
+        const HOUR = 60 * 60_000;
+        const QUESTIONS = { questions: [{ question: 'Which?' }] };
+
+        function waitingStep(uuid: string, slug: string, at: number, overrides: Partial<ConversationStep> = {}): ConversationStep {
+            return {
+                ...llmStep(uuid, ''), step_type: 'tool_call', status: 'waiting', waiting_for: 'client_tool', dispatch_mode: 'client',
+                tool_slug: slug, tool_input: slug === 'ask_user_questions' ? QUESTIONS : {}, response_payload: null,
+                started_at: iso(at), completed_at: null, ...overrides,
+            };
+        }
+
+        /** The turn's row and its stream, as the call left them `age` ago. */
+        async function waitSince(age: number, waiting: (at: number) => ConversationStep) {
+            const at = NOW - age;
+            vi.setSystemTime(at);
+            platform.jobs = [job(JOB, { steps: [llmStep('step-0', 'Let me ask.'), waiting(at)] })];
+            platform.publish('token', { text: 'Let me ask.' });
+            const { uuid, tool_slug, tool_input } = platform.jobs[0].steps[1];
+            platform.publish('client_tool_call', { step_uuid: uuid, tool_slug, tool_input });
+            vi.setSystemTime(NOW);
+        }
+
+        it('is a questionnaire answered from the history once its stream is gone, and the turn goes on', async () => {
+            await waitSince(30 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            platform.deleteStream();
+            await openChat();
+            expect(state.answer.steps[1]).toMatchObject({ toolSlug: 'ask_user_questions', toolStatus: 'running' });
+            await during(() => {}, 1500);
+            expect(state.questions).toEqual(QUESTIONS.questions);
+
+            await during(() => actions.submitQuestionnaire('blue'));
+            expect(platform.answers).toMatchObject([{ jobUuid: JOB, status: 202, body: { step_uuid: 'call-1', tool_output: 'blue' } }]);
+            expect(state.questions).toBeNull();
+
+            // What came before the question is not on the stream any more: it stays.
+            await during(() => {
+                platform.publish('token', { text: 'Blue it is.' });
+                platform.publish('end');
+            });
+            expect(state.answer.steps.map((row: any) => [row.type, row.toolStatus ?? row.content])).toEqual([
+                ['text', 'Let me ask.'], ['tool-call', 'completed'], ['text', 'Blue it is.'],
+            ]);
+            expect(state.isBusy).toBe(false);
+        });
+
+        it('is asked once while the stream still has it, and shown once', async () => {
+            const run = vi.fn(() => new Promise(() => {}));
+            await waitSince(5 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            await openChat({ ask_user_questions: { run } });
+            await during(() => {}, 5000);
+            expect(run).toHaveBeenCalledTimes(1);
+            expect(run).toHaveBeenCalledWith(QUESTIONS, { tool_slug: 'ask_user_questions', step_uuid: 'call-1', job_uuid: JOB });
+            expect(state.answer.steps.map((row: any) => row.type)).toEqual(['text', 'tool-call']);
+        });
+
+        it.each([
+            ['while the turn is followed', 60_000, false],
+            ['once the turn is silent for too long', 5 * HOUR, true],
+        ])("never runs a tool of the host's, %s", async (_when, age, isStale) => {
+            const run = vi.fn(async () => ({ applied: true }));
+            await waitSince(age, at => waitingStep('call-1', 'apply_change', at));
+            await openChat({ apply_change: { run } });
+            await during(() => {}, 5000);
+            expect(run).not.toHaveBeenCalled();
+            expect(platform.answers).toEqual([]);
+            expect(state.answer.steps[1]).toMatchObject({ toolSlug: 'apply_change', toolStatus: 'running' });
+            expect(state).toMatchObject({ isBusy: !isStale, isStale });
+        });
+
+        it("never runs a tool of the host's recorded as running, nor with a client that cannot follow", async () => {
+            const run = vi.fn(async () => ({ applied: true }));
+            await waitSince(5 * HOUR, at => waitingStep('call-1', 'apply_change', at, { status: 'running', waiting_for: null }));
+            await openChat({ apply_change: { run } }, Object.assign(newTab(), { followStream: undefined }));
+            await during(() => {}, 5000);
+            expect(run).not.toHaveBeenCalled();
+        });
+
+        it('is asked by a client that cannot follow too', async () => {
+            await waitSince(60_000, at => waitingStep('call-1', 'ask_user_questions', at));
+            await openChat({}, Object.assign(newTab(), { followStream: undefined }));
+            expect(state.questions).toEqual(QUESTIONS.questions);
+            await during(() => actions.submitQuestionnaire('blue'));
+            expect(platform.answers).toMatchObject([{ jobUuid: JOB, status: 202 }]);
+        });
+
+        it('is not asked for a turn the user has moved on from, nor for one that ended', async () => {
+            await waitSince(30 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            platform.deleteStream();
+            platform.jobs = [
+                platform.jobs[0],
+                { ...platform.jobs[0], uuid: 'later', status: 'cancelled' },
+            ];
+            await openChat();
+            await during(() => {}, 5000);
+            expect(state).toMatchObject({ questions: null, isBusy: false, isStale: false });
+            expect(state.answer.steps[1].toolStatus).toBe('failed');
+        });
+
+        it("is a sub-agent's approval, decided from its card in the sub-agent's block", async () => {
+            const pending = { approval_uuid: 'ap-1', tool_slug: 'analyze_file', tool_input: {}, dispatch_mode: 'kafka' };
+            const child = job('child', {
+                triggered_by_job_uuid: JOB,
+                pending_approvals: [pending],
+                steps: [waitingStep('call-2', 'analyze_file', NOW, { waiting_for: 'approval', waiting_ref: 'ap-1', dispatch_mode: 'kafka' })],
+            });
+            platform.jobs = [job(JOB, {
+                steps: [{ ...llmStep('call-1', ''), step_type: 'run_sub_agent', status: 'running', child_job_uuid: 'child' }],
+                sub_agent_jobs: [child],
+            })];
+            await openChat();
+            const cards = () => state.answer.steps[0].subSteps.map((row: any) => [row.type, row.confirmStatus]);
+            expect(cards()).toEqual([['confirm-request', 'pending']]);
+            await during(() => actions.confirmApproval('ap-1'));
+            expect(platform.approvals).toMatchObject([{ jobUuid: 'child', body: { approval_uuid: 'ap-1', decision: 'approved' } }]);
+            expect(cards()).toEqual([['confirm-request', 'confirmed']]);
+        });
     });
 
     it('stops the turn from here, and says so on that turn alone', async () => {
