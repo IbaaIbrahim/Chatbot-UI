@@ -20,6 +20,7 @@ changes — not on every streamed token.
 - [The conversation sidebar](#the-conversation-sidebar)
 - [Rich blocks: charts, tables and cards in an answer](#rich-blocks-charts-tables-and-cards-in-an-answer)
 - [Conversation files and artifacts](#conversation-files-and-artifacts)
+- [A running turn in another tab](#a-running-turn-in-another-tab)
 - [What the Gateway must serve](#what-the-gateway-must-serve)
 - [Your own layout](#your-own-layout)
 - [A fixed agent for one screen](#a-fixed-agent-for-one-screen)
@@ -1550,6 +1551,75 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 | `DELETE artifacts/{uuid}` | Deleting an artifact (204). |
 | `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews and downloads. |
 
+## A running turn in another tab
+
+A conversation opened while its last turn is still running follows that turn to its
+end, in any tab, browser or device of the same user (since 5.2). The steps and the
+answer arrive live, the composer shows Stop, and the indicator goes when the run
+ends. *In 5.1 and earlier only the tab that sent the message did this; any other
+showed the step that was running when it opened, and never updated.*
+
+`GatewayStreamClient.followStream` does it. The provider calls it when a
+conversation opens, its last turn is running and this tab does not hold the turn's
+own stream credential.
+
+### Where it starts reading
+
+`POST jobs/{id}/stream-token` gives the job's owner a stream token, but one that
+starts at the end of the stream, and the part of the answer being written is stored
+nowhere else until its step completes. So the client asks for the turn from its
+start: it sends a `Last-Event-ID` one minute before the job's `created_at`, which
+Stream Edge prefers over the token's own start. The minute covers a difference
+between the database's clock and Redis's. Events of an earlier turn that fall inside
+it are dropped by their job.
+
+### Who runs the client tools
+
+**The tab that sent the message, and no other.** Every tab that reads a conversation
+receives every `client_tool_call`, and the Gateway takes only the first answer; that
+does not stop a second tab from *running* the tool.
+
+- A tab that follows shows the call as running until its result arrives. It runs no
+  `run` handler, and opens no `preview` by itself; the step's own action still
+  works.
+- The questionnaire (`ask_user_questions`) is the exception: it only asks the user,
+  so it shows in every tab. The first answer counts, and the form closes in the
+  others.
+- Approvals can be answered from any tab.
+- "Duplicate tab" copies the sending tab's credential. A Web Lock per turn tells the
+  copy that the turn is taken, and it follows. Without that browser API (a page on
+  plain HTTP) both tabs run the tools, as before 5.2.
+- A tab reading its own turn ignores a call from a turn another tab sent in the same
+  conversation.
+
+### What ends the indicator
+
+A job's row can go on saying `processing` after its run was lost, so the status is
+never believed alone. One of these always ends it:
+
+1. The stream's `end` or `error`.
+2. **The history says the turn is over.** After 20 seconds without an event the
+   client reads the conversation again, then less and less often, up to every five
+   minutes. If the turn is over, the transcript is replaced with the stored one. This
+   covers a stream that expired and a run the platform closed out elsewhere.
+3. **65 minutes without a sign of life**: no event, and no step started or finished.
+   The platform itself gives a silent run an hour. The chat then shows
+   `staleTurnNotice` and frees the composer. A turn already silent for that long when
+   the conversation opens is not followed at all.
+
+A turn that waits on the user, with an approval or a questionnaire on screen, waits
+for as long as they take.
+
+### Limits
+
+- A turn is followed when the conversation is opened. One sent from another tab later
+  shows once the conversation is opened again.
+- If the tab that sent the message is closed, a client tool call waits; no other tab
+  runs it. A reload of that tab picks it up while its stream token is valid (30
+  minutes from sending). After that the tab follows like any other.
+- The platform keeps a conversation's last 10,000 events, for a day. The beginning of
+  a longer turn is missing until the conversation is opened again after it ends.
+
 ## What the Gateway must serve
 
 What `GatewayStreamClient` calls, all under `/v1/user/` with the session's bearer
@@ -1557,12 +1627,12 @@ token:
 
 | Call | Used for |
 | --- | --- |
-| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
+| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; a new stream token when the first expires, or to follow a turn [another tab sent](#a-running-turn-in-another-tab). Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
 | `GET conversations?limit&offset&q&starred` | Recents, Starred and search. Items carry `starred_at` on a Gateway that supports starring. |
-| `GET conversations/{id}` | Opening a conversation. |
+| `GET conversations/{id}` | Opening a conversation; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
@@ -2038,6 +2108,9 @@ which:
 | Receives | the agent's `tool_input` | the worker's `tool_output`, parsed |
 | Return value | posted back to resume the suspended job | ignored |
 | Fires on arrival | always — the job is waiting | unless `autoRun: false` |
+
+Both fire only in the tab that sent the message: see [A running turn in another
+tab](#a-running-turn-in-another-tab).
 
 **An entry carries one or the other, never both.** Writing both, or `autoRun` on a
 `run` entry, or `definition` on a `preview` entry, is a type error. That is the
