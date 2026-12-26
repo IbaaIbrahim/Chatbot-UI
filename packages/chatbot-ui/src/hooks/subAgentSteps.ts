@@ -1,4 +1,4 @@
-import { MessageStep, MessageStepType } from '../components/MessageBubble/MessageBubble';
+import type { MessageProps, MessageStep, MessageStepType } from '../components/MessageBubble/MessageBubble';
 
 /**
  * Where a live event belongs in a turn.
@@ -73,6 +73,14 @@ export function patchStepAt(
     return atPath(steps, path, current =>
         current.map(step => (step.id === stepId ? { ...step, ...patch } : step))
     );
+}
+
+/** Whether a call the transcript shows, at any depth, has its result. */
+export function isStepSettled(messages: MessageProps[], stepId: string): boolean {
+    const isSettledIn = (steps: MessageStep[] | undefined): boolean => (steps ?? []).some(step => (
+        step.id === stepId ? step.toolStatus !== 'running' : isSettledIn(step.subSteps)
+    ));
+    return messages.some(message => isSettledIn(message.steps));
 }
 
 /**
