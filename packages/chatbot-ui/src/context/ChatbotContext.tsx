@@ -13,7 +13,7 @@ import {
 import { isStepSettled } from '../hooks/subAgentSteps';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
-import { findTurnToFollow } from '../common/runningTurn';
+import { findTurnToFollow, isFirstTurn } from '../common/runningTurn';
 import { isLegacyHostRequest } from '../common/metaTools';
 import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
 import type { McpServersAdapter, SkillsAdapter, StandingContextService } from '../store/types';
@@ -631,18 +631,23 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     const titleRefreshTimers = useRef<number[]>([]);
     useEffect(() => () => titleRefreshTimers.current.forEach(timer => window.clearTimeout(timer)), []);
 
+    /** Read the list again once a turn is over, whichever tab sent it. */
+    const refreshListAfterTurn = useCallback((startedThread: boolean) => {
+        void fetchConversations();
+        if (!startedThread) return;
+        titleRefreshTimers.current.forEach(timer => window.clearTimeout(timer));
+        titleRefreshTimers.current = TITLE_REFRESH_DELAYS_MS.map(delay =>
+            window.setTimeout(() => void fetchConversations(), delay)
+        );
+    }, [fetchConversations]);
+
     const sendMessage = useCallback(
         async (text: string, attachedFiles?: AttachedFile[], options?: SendMessageOptions) => {
             const startsThread = !(activeConversationId || gateway?.getConversationId?.());
             await sendStreamMessage(text, attachedFiles, options);
-            fetchConversations();
-            if (startsThread) {
-                titleRefreshTimers.current = TITLE_REFRESH_DELAYS_MS.map(delay =>
-                    window.setTimeout(() => void fetchConversations(), delay)
-                );
-            }
+            refreshListAfterTurn(startsThread);
         },
-        [sendStreamMessage, fetchConversations, activeConversationId, gateway]
+        [sendStreamMessage, refreshListAfterTurn, activeConversationId, gateway]
     );
 
     const answerPendingCall = useCallback(
@@ -688,10 +693,14 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
                     console.error('[ChatbotProvider] could not read the finished turn', error);
                 }
             };
+            // Without it this tab kept showing the first message where the
+            // thread's title belongs, until the page was reloaded.
+            const watched = (turn: Promise<void>) =>
+                void turn.then(() => refreshListAfterTurn(isFirstTurn(detail.jobs)));
             if (gateway?.hasLiveTurn?.(id)) {
                 const jobId = gateway.getLiveJobId?.(id);
                 if (jobId) {
-                    void resumeTurn(id, `${jobId}-assistant`, readAgain);
+                    watched(resumeTurn(id, `${jobId}-assistant`, readAgain));
                     return;
                 }
             }
@@ -699,14 +708,14 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             // for the tab that sent it, so none is answered from here either.
             const runningTurn = gateway?.followStream ? findTurnToFollow(detail.jobs, Date.now()) : null;
             if (runningTurn) {
-                void followTurn(id, runningTurn, readAgain);
+                watched(followTurn(id, runningTurn, readAgain));
                 return;
             }
             const pending = findPendingClientToolCalls(detail.jobs);
             if (pending.length === 0) return;
             await answerPendingCall(pending[0]);
         },
-        [gateway, resumeTurn, followTurn, readConversation, loadConversation, answerPendingCall]
+        [gateway, resumeTurn, followTurn, readConversation, loadConversation, answerPendingCall, refreshListAfterTurn]
     );
 
     const handleSelectConversation = useCallback(
