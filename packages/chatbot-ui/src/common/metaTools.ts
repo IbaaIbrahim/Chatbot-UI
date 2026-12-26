@@ -1,18 +1,19 @@
 /**
  * The platform's meta-tools, and the compact text their steps render as.
  *
- * The platform gives a run two tools of its own (platform ADR-024 §6):
- * `tool_search`, which finds the deferred tools the turn needs, and
- * `load_skill`, which loads a skill's instructions. Drawn like any other tool
- * call they read "Ran Search tools", one row per step, which says nothing a
- * user wants to know and buries the call that answered. Drawn as what they
- * did — "Loaded skill · Audit planning", "Loaded tools · Web search" — they say
- * which specialist and which tools the answer came from, in the words of the
- * step itself.
+ * The platform gives a run three tools of its own: `tool_search`, which finds
+ * the deferred tools the turn needs, and `load_skill`, which loads a skill's
+ * instructions (platform ADR-024 §6); and `read_file`, which opens a file of
+ * the conversation again, or some of its pages (platform ADR-025 §6). Drawn
+ * like any other tool call they read "Ran Search tools", one row per step,
+ * which says nothing a user wants to know and buries the call that answered.
+ * Drawn as what they did — "Loaded skill · Audit planning", "Loaded tools · Web
+ * search", "Read file · report.pdf" — they say which specialist, which tools
+ * and which file the answer came from, in the words of the step itself.
  *
  * The result shapes are the Orchestrator's harness tools
- * (`app/services/harness_tools.py` under `services/orchestrator` in the
- * platform repo):
+ * (`app/services/harness_tools.py` and `read_file.py` under
+ * `services/orchestrator` in the platform repo):
  *
  * - `tool_search` → its input's `query` (or `select:<name>,…`); its output a
  *   list of content blocks, one `{ type: 'tool_reference', tool_name }` per
@@ -21,6 +22,12 @@
  *   loaded; one that found none, as the search.
  * - `load_skill` → `{ skill, args?, path? }` in, the skill's text out; the
  *   row names the skill asked for.
+ * - `read_file` → `{ file_id, pages? }` in, `pages` being one page or a range
+ *   (`7`, `40-60`); its output a list of content blocks, a text block for the
+ *   model and one `{ type: 'file_ref', name, page_count, first, last, … }`, the
+ *   file and the pages shown. The file's name is only there, so a running read
+ *   names the pages it asked for alone, and so does one whose pages the
+ *   conversation showed already, which holds no `file_ref`.
  *
  * Before ADR-024 (platform ADR-018) the run had four, which transcripts from
  * then still hold and which still render as below:
@@ -47,11 +54,11 @@
  */
 
 import { parseToolOutput } from '../api/toolOutput';
-import { DEFAULT_LABELS, formatLabel, formatPlural } from './labels';
+import { DEFAULT_LABELS, formatLabel, formatNumber, formatPlural } from './labels';
 import type { ChatLabels, LabelValue } from './labels';
 import { formatList } from './i18n';
 
-export const META_TOOL_SLUGS = ['tool_search', 'load_skill', 'search_tools', 'load_tool', 'search_skills'] as const;
+export const META_TOOL_SLUGS = ['tool_search', 'load_skill', 'read_file', 'search_tools', 'load_tool', 'search_skills'] as const;
 
 export type MetaToolSlug = typeof META_TOOL_SLUGS[number];
 
@@ -76,6 +83,12 @@ export type MetaToolLabels = Pick<
     quotedText?: string;
     /** Since 4.2; the library's English when left out. */
     parenthetical?: string;
+    /** Since 5.2, as the four after it; the library's English when left out. */
+    metaReadingFile?: string;
+    metaReadFile?: string;
+    metaReadUnnamedFile?: string;
+    metaFilePage?: string;
+    metaFilePages?: string;
 };
 
 export interface MetaToolDescription {
@@ -83,8 +96,9 @@ export interface MetaToolDescription {
     text: string;
     /**
      * Something of the call's own beside the text, drawn muted: a search's
-     * query, or what a load in progress asked for. Never a label — it is the
-     * model's words or the platform's names, so it needs no translation.
+     * query, what a load in progress asked for, or the pages a read is of.
+     * The model's words and the platform's names are as sent; pages are in the
+     * labels given.
      */
     detail?: string;
 }
@@ -122,11 +136,49 @@ function asRecord(value: unknown): Record<string, any> | null {
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, any>) : null;
 }
 
-/** The tools a `tool_search` result names, in order: its `tool_reference` blocks. */
-function referencedTools(output: unknown): string[] {
+/** A result's content blocks of one type, in order; none for a result that is not a list of blocks. */
+function contentBlocks(output: unknown, type: string): Record<string, any>[] {
     const blocks = Array.isArray(output) ? output : asRecord(output)?.content;
     if (!Array.isArray(blocks)) return [];
-    return stringList(blocks.filter(block => asRecord(block)?.type === 'tool_reference').map(block => block.tool_name));
+    return blocks.filter(block => asRecord(block)?.type === type);
+}
+
+/** The tools a `tool_search` result names, in order: its `tool_reference` blocks. */
+function referencedTools(output: unknown): string[] {
+    return stringList(contentBlocks(output, 'tool_reference').map(block => block.tool_name));
+}
+
+/** Pages of a file, both ends included. */
+interface PageRange {
+    first: number;
+    last: number;
+}
+
+/** The pages a `read_file` call asked for: `7`, `40-60`. `undefined` when it named none, or none that can be read. */
+function requestedPages(value: unknown): PageRange | undefined {
+    const found = /^\s*(\d{1,6})\s*(?:[-–]\s*(\d{1,6})\s*)?$/.exec(String(value ?? ''));
+    return found ? { first: Number(found[1]), last: Number(found[2] ?? found[1]) } : undefined;
+}
+
+/** The pages a `file_ref` block shows, `undefined` for a file of one page. */
+function shownPages(file: Record<string, any>): PageRange | undefined {
+    const { page_count: pageCount, first, last } = file;
+    return pageCount > 1 && Number.isInteger(first) && Number.isInteger(last) ? { first, last } : undefined;
+}
+
+/** A `read_file` row: its text, with the pages beside it when there are any to name. */
+function fileRow(
+    text: string,
+    pages: PageRange | undefined,
+    labels: MetaToolLabels,
+    language: string | undefined,
+): MetaToolDescription {
+    if (!pages) return { text };
+    const first = formatNumber(pages.first, language);
+    const detail = pages.first === pages.last
+        ? formatLabel(labels.metaFilePage ?? DEFAULT_LABELS.metaFilePage, { page: first })
+        : formatLabel(labels.metaFilePages ?? DEFAULT_LABELS.metaFilePages, { first, last: formatNumber(pages.last, language) });
+    return { text, detail };
 }
 
 /**
@@ -218,6 +270,19 @@ export function describeMetaTool(
             const skill = asRecord(asRecord(parseToolOutput(result))?.skill);
             const name = nonEmptyString(skill?.name) ?? nonEmptyString(skill?.slug) ?? requested;
             return name ? { text: formatLabel(labels.metaLoadedSkill, { name }) } : null;
+        }
+
+        case 'read_file': {
+            const requested = requestedPages(input?.pages);
+            if (running) {
+                return fileRow(labels.metaReadingFile ?? DEFAULT_LABELS.metaReadingFile, requested, labels, language);
+            }
+            const [file] = contentBlocks(parseToolOutput(result), 'file_ref');
+            const name = nonEmptyString(file?.name);
+            const text = name
+                ? formatLabel(labels.metaReadFile ?? DEFAULT_LABELS.metaReadFile, { name })
+                : labels.metaReadUnnamedFile ?? DEFAULT_LABELS.metaReadUnnamedFile;
+            return fileRow(text, file ? shownPages(file) : requested, labels, language);
         }
 
         default:

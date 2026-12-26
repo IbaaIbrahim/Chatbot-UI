@@ -336,13 +336,15 @@ export const TOOL_NAME_LABELS: Readonly<Record<string, LabelKey>> = Object.freez
     // The platform's meta-tools. A step of one renders as what it did —
     // "Loaded skill · …" — unless the host names the tool itself; see
     // common/metaTools.ts. These names are what the generic row falls back to.
-    // ``tool_search`` and ``load_skill`` are the platform's since ADR-024; the
-    // other three are kept for transcripts from before it.
+    // ``tool_search`` and ``load_skill`` are the platform's since ADR-024, and
+    // ``read_file`` since ADR-025; the other three are kept for transcripts from
+    // before them.
     tool_search: 'toolNameSearchTools',
     search_tools: 'toolNameSearchTools',
     load_tool: 'toolNameLoadTool',
     search_skills: 'toolNameSearchSkills',
     load_skill: 'toolNameLoadSkill',
+    read_file: 'toolNameReadFile',
 } satisfies Record<string, LabelKey>);
 
 /**
