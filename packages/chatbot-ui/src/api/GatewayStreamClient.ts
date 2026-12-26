@@ -166,11 +166,12 @@ const REPLAY_SETTLE_MS = 1000;
 
 /**
  * The tool names the platform keeps for itself (``RESERVED_CLIENT_TOOL_NAMES``,
- * platform ADR-024): the Gateway refuses a job whose ``client_tools`` names one
- * (422 ``INVALID_CLIENT_TOOLS``), so one stray registration would fail every
- * message. Such a tool is left out of ``client_tools``, with a warning.
+ * platform ADR-024 and ADR-025): the Gateway refuses a job whose
+ * ``client_tools`` names one (422 ``INVALID_CLIENT_TOOLS``), so one stray
+ * registration would fail every message. Such a tool is left out of
+ * ``client_tools``, with a warning.
  */
-const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'run_sub_agent']);
+const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'read_file', 'run_sub_agent']);
 
 /**
  * How much of a thrown error's message reaches the model. Enough to say what

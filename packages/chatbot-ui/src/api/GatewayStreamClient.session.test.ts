@@ -227,13 +227,13 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
         const reserved = { run: () => ({}), definition: { description: 'Not ours', input_schema: schema } };
-        client.setTools({ ...hostTools(), tool_search: reserved, load_skill: reserved, run_sub_agent: reserved });
+        client.setTools({ ...hostTools(), tool_search: reserved, load_skill: reserved, read_file: reserved, run_sub_agent: reserved });
 
         const form = await postedForm(client);
         const sent = JSON.parse(String(form.get('client_tools')));
 
         expect(sent.map((tool: { name: string }) => tool.name)).toEqual(['validate_checklist', 'show_step_output']);
-        expect(warn).toHaveBeenCalledTimes(3);
+        expect(warn).toHaveBeenCalledTimes(4);
         warn.mockRestore();
     });
 

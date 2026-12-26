@@ -161,7 +161,7 @@ describe('plural labels', () => {
     it('are every counting label the library has, each with other', () => {
         expect(PLURAL_LABEL_KEYS).toEqual(expect.arrayContaining([
             'credits', 'steps', 'turns', 'creditsLeft', 'filesItems', 'filesSavedCount', 'uploadingFiles',
-            'activityThoughts', 'activitySearches', 'activitySkillLoads', 'activityToolLoads',
+            'activityThoughts', 'activitySearches', 'activitySkillLoads', 'activityToolLoads', 'activityFileReads',
             'activityRanToolTimes', 'activityRanTools', 'activityUsedAgents', 'activityFailed',
             'metaRefused', 'usageSubAgents', 'previewTruncated',
         ]));
@@ -264,7 +264,7 @@ describe('the 4.1 names of the counting labels', () => {
         const call = (id: string, toolSlug: string): MessageStep => ({ id, type: 'tool-call', toolSlug, toolStatus: 'completed' });
         // What a 4.1 host built by hand: the old pairs, no new names.
         const { activityThoughts, activitySearches, activitySkillLoads, activityToolLoads, activityRanTool,
-            activityRanToolTimes, activityRanTools, activityUsedAgent, activityUsedAgents, ...rest } = DEFAULT_LABELS;
+            activityRanToolTimes, activityRanTools, activityUsedAgent, activityUsedAgents, activityFileReads, ...rest } = DEFAULT_LABELS;
         const legacy = {
             ...rest,
             activityThoughtOne: 'thought once (4.1)',
@@ -277,6 +277,7 @@ describe('the 4.1 names of the counting labels', () => {
         expect(summarizeActivity([call('c1', 'web_search'), call('c2', 'fetch_web_page')], legacy)).toBe('Ran 2 tools (4.1)');
         // The ones it does not give are the library's English.
         expect(summarizeActivity([call('c1', 'search_tools'), call('c2', 'load_skill')], legacy)).toBe('Searched once · loaded a skill');
+        expect(summarizeActivity([call('c1', 'read_file'), call('c2', 'read_file')], legacy)).toBe('Read files 2 times');
     });
 });
 

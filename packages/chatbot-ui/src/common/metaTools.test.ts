@@ -12,8 +12,8 @@ const describe_ = (
 ) => describeMetaTool(slug, status, args, result, DEFAULT_LABELS, toolName);
 
 describe('isMetaTool', () => {
-    it('recognises the platform\'s two (ADR-024) and the four from before, for older transcripts', () => {
-        expect([...META_TOOL_SLUGS]).toEqual(['tool_search', 'load_skill', 'search_tools', 'load_tool', 'search_skills']);
+    it('recognises the platform\'s three (ADR-024, ADR-025) and those from before, for older transcripts', () => {
+        expect([...META_TOOL_SLUGS]).toEqual(['tool_search', 'load_skill', 'read_file', 'search_tools', 'load_tool', 'search_skills']);
         for (const slug of META_TOOL_SLUGS) expect(isMetaTool(slug)).toBe(true);
     });
 
@@ -170,6 +170,80 @@ describe('describeMetaTool — load_skill', () => {
 
     it('a failed load falls back to the generic row', () => {
         expect(describe_('load_skill', 'failed', { skill: 'audit-planning' }, { skill })).toBeNull();
+    });
+});
+
+describe('describeMetaTool — read_file (ADR-025)', () => {
+    const FILE_ID = '6f0c1b9e-3c43-4a55-9a56-0a8f3f0f7a11';
+    /** The result as the platform writes it: a text for the model, then the file and the pages shown. */
+    const shown = (name: string, pageCount: number, first: number, last: number) => [
+        { type: 'text', text: `Pages ${first}-${last} of ${pageCount} of '${name}' are shown after these results.` },
+        {
+            type: 'file_ref', file_id: FILE_ID, name, form: 'document', page_count: pageCount,
+            first, last, text_page_count: pageCount, size_bytes: 48_213,
+        },
+    ];
+
+    it('running shows the pages asked for, since the call holds no name', () => {
+        expect(describe_('read_file', 'running', { file_id: FILE_ID, pages: '40-60' }, undefined))
+            .toEqual({ text: 'Reading file…', detail: 'pages 40–60' });
+        expect(describe_('read_file', 'running', { file_id: FILE_ID, pages: ' 7 ' }, undefined))
+            .toEqual({ text: 'Reading file…', detail: 'page 7' });
+        expect(describe_('read_file', 'running', { file_id: FILE_ID, pages: 7 }, undefined))
+            .toEqual({ text: 'Reading file…', detail: 'page 7' });
+    });
+
+    it('running without pages, or with pages that cannot be read, is the read alone', () => {
+        for (const pages of [undefined, null, '', 'the first ones', '2-']) {
+            expect(describe_('read_file', 'running', { file_id: FILE_ID, pages }, undefined)).toEqual({ text: 'Reading file…' });
+        }
+        expect(describe_('read_file', 'running', undefined, undefined)).toEqual({ text: 'Reading file…' });
+    });
+
+    it('done names the file and the pages shown, from a JSON string or the blocks', () => {
+        const blocks = shown('report.pdf', 9, 2, 4);
+        const row = { text: 'Read file · report.pdf', detail: 'pages 2–4' };
+        expect(describe_('read_file', 'completed', { file_id: FILE_ID, pages: '2-4' }, JSON.stringify(blocks))).toEqual(row);
+        expect(describe_('read_file', 'completed', { file_id: FILE_ID, pages: '2-4' }, blocks)).toEqual(row);
+        expect(describe_('read_file', 'completed', {}, { content: blocks })).toEqual(row);
+    });
+
+    it('done names one page as one, and all of them when no pages were asked for', () => {
+        expect(describe_('read_file', 'completed', { pages: '7' }, shown('report.pdf', 9, 7, 7)))
+            .toEqual({ text: 'Read file · report.pdf', detail: 'page 7' });
+        expect(describe_('read_file', 'completed', {}, shown('report.pdf', 9, 1, 9)))
+            .toEqual({ text: 'Read file · report.pdf', detail: 'pages 1–9' });
+    });
+
+    it('a file of one page names no pages, even when the call did', () => {
+        expect(describe_('read_file', 'completed', { pages: '1' }, shown('photo.png', 1, 1, 1)))
+            .toEqual({ text: 'Read file · photo.png' });
+    });
+
+    it('pages shown already come without the file: the read, with the pages asked for', () => {
+        const already = [{ type: 'text', text: "Pages 2-4 of 9 of 'report.pdf' are shown already in this conversation, above." }];
+        expect(describe_('read_file', 'completed', { pages: '2-4' }, already)).toEqual({ text: 'Read a file', detail: 'pages 2–4' });
+        expect(describe_('read_file', 'completed', {}, already)).toEqual({ text: 'Read a file' });
+        expect(describe_('read_file', 'completed', {}, undefined)).toEqual({ text: 'Read a file' });
+    });
+
+    it('a refused read falls back to the generic row', () => {
+        expect(describe_('read_file', 'failed', { file_id: FILE_ID, pages: '1-90' }, undefined)).toBeNull();
+    });
+
+    it('is written in the labels and the numbers of the language', () => {
+        const labels = { ...DEFAULT_LABELS, metaReadFile: 'Datei gelesen · {name}', metaFilePages: 'Seiten {first} bis {last}' };
+        expect(describeMetaTool('read_file', 'completed', {}, shown('Bericht.pdf', 2000, 1200, 1210), labels, undefined, 'de'))
+            .toEqual({ text: 'Datei gelesen · Bericht.pdf', detail: 'Seiten 1.200 bis 1.210' });
+    });
+
+    it('is the library\'s English for a host\'s labels from before 5.2', () => {
+        const { metaReadingFile, metaReadFile, metaReadUnnamedFile, metaFilePage, metaFilePages, ...older } = DEFAULT_LABELS;
+        const row = (status: 'running' | 'completed', pages: string, result?: unknown) =>
+            describeMetaTool('read_file', status, { pages }, result, older);
+        expect(row('running', '7')).toEqual({ text: metaReadingFile, detail: 'page 7' });
+        expect(row('completed', '2-4', shown('report.pdf', 9, 2, 4))).toEqual({ text: 'Read file · report.pdf', detail: 'pages 2–4' });
+        expect(row('completed', '7')).toEqual({ text: metaReadUnnamedFile, detail: 'page 7' });
     });
 });
 

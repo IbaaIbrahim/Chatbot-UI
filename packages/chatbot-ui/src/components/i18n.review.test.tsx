@@ -89,6 +89,9 @@ const RUSSIAN: ChatTranslations = {
         toolNameWebSearch: 'Поиск в интернете',
         toolNameFetchWebPage: 'Загрузка страницы',
         metaLoadedTools: 'Загружены инструменты · {names}',
+        metaReadFile: 'Прочитан файл · {name}',
+        metaFilePages: 'страницы {first}–{last}',
+        toolNameReadFile: 'Чтение файла',
         activityRanTool: 'выполнено: {name}',
         activityThoughts: { one: 'подумал {count} раз', few: 'подумал {count} раза', many: 'подумал {count} раз', other: 'подумал {count} раза' },
     },
@@ -125,6 +128,26 @@ describe("the platform's tools, by name", () => {
         expect(page.querySelector('.cb-modern-tool-meta-text')?.textContent)
             .toBe(`Загружены инструменты · ${formatList(['Поиск в интернете', 'Загрузка страницы'], 'ru')}`);
         expect(page.textContent).not.toMatch(/Web search|Fetch web page/);
+    });
+
+    it('draw a file read as one line, its pages beside it, and a refused one as the generic row', () => {
+        const page = render(bubble([
+            call('a', 'read_file', {
+                toolArgs: { file_id: 'f1', pages: '2-4' },
+                toolResult: JSON.stringify([
+                    { type: 'text', text: "Pages 2-4 of 9 of 'report.pdf' are shown after these results." },
+                    { type: 'file_ref', file_id: 'f1', name: 'report.pdf', form: 'document', page_count: 9, first: 2, last: 4 },
+                ]),
+            }),
+            { id: 'x', type: 'text', content: 'ok' },
+            call('b', 'read_file', { toolStatus: 'failed', toolArgs: { file_id: 'f2' } }),
+        ], { language: 'ru', translations: RUSSIAN }));
+
+        const rows = Array.from(page.querySelectorAll('.cb-modern-tool-call'));
+        expect(rows.map(row => row.classList.contains('cb-modern-tool-call--meta'))).toEqual([true, false]);
+        expect(rows[0].querySelector('.cb-modern-tool-meta-text')?.textContent).toBe('Прочитан файл · report.pdf');
+        expect(rows[0].querySelector('.cb-modern-tool-meta-detail')?.textContent).toBe('страницы 2–4');
+        expect(rows[1].querySelector('.cb-modern-tool-code')?.textContent).toBe('Чтение файла');
     });
 
     it('name an approval in the chat\'s language, its card and its words', () => {

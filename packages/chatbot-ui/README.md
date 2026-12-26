@@ -30,6 +30,7 @@ changes — not on every streamed token.
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.1 (5.2)](#migrating-from-51-52)
 - [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
 - [Migrating from 4.5 (4.6)](#migrating-from-45-46)
@@ -793,10 +794,12 @@ messages
 `nextVersion`, `confirm`, `cancel`, `executingTool`, `confirmedExecuting`,
 `cancelled`); meta-tool steps (`metaSearchingTools`, `metaSearchedTools`,
 `metaLoadingTools`, `metaLoadedTools`, `metaSearchingSkills`,
-`metaSearchedSkills`, `metaLoadingSkill`, `metaLoadedSkill`, `metaRefused`¹ —
+`metaSearchedSkills`, `metaLoadingSkill`, `metaLoadedSkill`, `metaRefused`¹, and
+since 5.2 `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
+`metaFilePage`, `metaFilePages` —
 see [Meta-tool steps](#meta-tool-steps)); the activity section
 (`activityThoughts`¹, `activitySearches`¹, `activitySkillLoads`¹,
-`activityToolLoads`¹, `activityRanTool`, `activityRanToolTimes`¹,
+`activityToolLoads`¹, `activityFileReads`¹ (5.2), `activityRanTool`, `activityRanToolTimes`¹,
 `activityRanTools`¹, `activityUsedAgent`, `activityUsedAgents`¹,
 `activityAgentWorking`, `activityFailed`¹, `activitySeparator` — see
 [The activity section](#the-activity-section));
@@ -1745,7 +1748,8 @@ tool, think — becomes a section, closed by default:
 - The header's words are the `activity*` labels, joined by `activitySeparator`
   with the first letter capitalised (in the chat's language) — so write them
   lower-case. The counts are plural labels (4.2): `activityThoughts`,
-  `activitySearches`, `activitySkillLoads`, `activityToolLoads`. One call reads
+  `activitySearches`, `activitySkillLoads`, `activityToolLoads`,
+  `activityFileReads`. One call reads
   `activityRanTool` ("ran web_search"), one tool called several times
   `activityRanToolTimes` ("ran web_search 3 times"), several tools
   `activityRanTools` ("ran 4 tools"); one sub-agent `activityUsedAgent`, several
@@ -1760,14 +1764,16 @@ tool, think — becomes a section, closed by default:
 
 ## Meta-tool steps
 
-A run finds the deferred tools it needs with `tool_search` and loads skills with
-`load_skill` (platform ADR-024 §6), and their steps render as one line saying what
+A run finds the deferred tools it needs with `tool_search`, loads skills with
+`load_skill` (platform ADR-024 §6) and opens a file of the conversation again with
+`read_file` (platform ADR-025 §6), and their steps render as one line saying what
 happened, not "Ran Search tools":
 
 | Step | While it runs | Once done |
 | --- | --- | --- |
 | `tool_search` | Searching tools… “query” | Loaded tools · Read checklist, Add to checklist — or, when it found none, Searched tools “query” |
 | `load_skill` | Loading skill… audit-planning | Loaded skill · audit-planning |
+| `read_file` | Reading file… pages 2–4 | Read file · report.pdf pages 2–4 |
 
 - "Loaded tools" lists the tools the search found (its `tool_reference` blocks),
   which the model can call at once, named the way every tool row is: the host's
@@ -1775,6 +1781,11 @@ happened, not "Ran Search tools":
   chat's language), then the slug title-cased (see
   [Internationalisation](#internationalisation)). A `select:a,b` query reads the
   same way. "Loaded skill" names the skill the model asked for.
+- "Read file" (since 5.2) names the file and, when it has more than one page, the
+  pages shown, both from the result's `file_ref` block. The call holds only the
+  file's id, so a running read names the pages it asked for alone. So does a read of
+  pages the conversation shows already, whose result holds no `file_ref`: "Read a
+  file", with the pages asked for.
 - **Transcripts from before ADR-024** hold the four meta-tools the platform had
   then, which still render as they did: `search_tools` and `search_skills`
   ("Searched tools “query”"), `load_tool` ("Loaded tools · Web search (1
@@ -1791,8 +1802,9 @@ happened, not "Ran Search tools":
   `ToolInvocation`. The words are the `meta*` labels:
   `metaLoadedTools: 'Loaded tools · {names}'` (the names joined as the
   language joins a list), `metaLoadedSkill: 'Loaded skill · {name}'`, a query in
-  `quotedText`, and the running/searched pairs. The skill and refusal labels stay
-  for the older transcripts.
+  `quotedText`, `metaReadFile: 'Read file · {name}'` with `metaFilePage` or
+  `metaFilePages` beside it, and the running/searched pairs. The skill and refusal
+  labels stay for the older transcripts.
 - For a renderer of your own, `describeMetaTool(slug, status, args, result,
   labels, toolName?, language?)` returns `{ text, detail? }`, or `null` where the generic
   row belongs; `isMetaTool(slug)` and `META_TOOL_SLUGS` say which steps qualify.
@@ -1818,8 +1830,9 @@ the browser runs the call when the model makes it:
 - **The platform's limits**, which refuse the whole job: a description of at most
   8 192 characters, all the definitions together at most 100 000 bytes, and at
   most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
-  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`) is
-  left out, with a warning, rather than failing every message.
+  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`, and
+  since 5.2 `read_file`) is left out, with a warning, rather than failing every
+  message.
 - **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
   the client no longer sends them.
 
@@ -2239,6 +2252,26 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 5.1 (5.2)
+
+**Not published yet** (2026-12-26): npm has 5.1.0, and so does `package.json`
+until the release.
+
+Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
+
+- **Added:** the `read_file` row, "Read file · report.pdf pages 2–4", for a run
+  that opens a file of the conversation again (platform ADR-025 §6; see
+  [Meta-tool steps](#meta-tool-steps)), and its count in the activity line ("read a
+  file"). 5.1 drew it as any other tool call.
+- **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
+  a job whose `client_tools` use it. An app's tool of that name is left out with a
+  warning: give it another.
+- **Labels:** `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
+  `metaFilePage`, `metaFilePages`, `activityFileReads` (plural) and
+  `toolNameReadFile`. `describeMetaTool`, `summarizeActivity` and
+  `describeLatestActivity` still take a label object without them, for the
+  library's English.
 
 ## Migrating from 5.0 (5.1)
 
