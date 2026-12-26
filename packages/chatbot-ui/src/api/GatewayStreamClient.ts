@@ -19,6 +19,9 @@ import type { ClientToolConfig, ToolConfig } from '../common/toolConfig';
 import { blockLanguagesOf } from '../common/markdownBlocks';
 import { isLegacyHostRequest } from '../common/metaTools';
 import { labelledError } from '../common/i18n';
+import { turnStateOf, type FollowedTurn } from '../common/runningTurn';
+import { claimTurn, releaseTurn } from '../common/turnOwnership';
+import { TurnWatch, type TurnVerdict } from './turnWatch';
 
 // The tool contract moved to ../common/toolConfig so that one module owns it
 // end to end; these two are re-exported here because they were part of this
@@ -126,14 +129,47 @@ const SESSION_KEY = 'chatbot-ui.active-session';
  * How long a stream URL stays usable.
  *
  * The URL carries a Fernet token whose TTL Stream Edge enforces on every
- * request (``stream_token_ttl_seconds``, 1800). Past it each reconnect is
- * refused, and there is no way to mint a replacement: the gateway signs a stream
- * token in exactly one place, inside job creation, so asking for another one
- * means starting another job. That makes this constant the honest bound on how
- * long a turn can be resumed — not the 24 hours the Redis streams are retained
- * for.
+ * request (``stream_token_ttl_seconds``, 1800). Past it this tab's own
+ * credential for the turn is spent. The gateway signs another for the job's
+ * owner, but one that starts at the stream's tail: a reader already under way
+ * goes on from its cursor with it, and a turn opened afresh is *followed*
+ * instead (see {@link GatewayStreamClient.followStream}).
  */
 const STREAM_TOKEN_TTL_MS = 1800 * 1000;
+
+/**
+ * How far before a followed turn's start its replay begins.
+ *
+ * The start is the job row's ``created_at``, Postgres's clock; the stream's
+ * entry ids are Redis's. The margin covers the two disagreeing. What it brings
+ * along from the turn before is told apart by its job and dropped.
+ */
+const TURN_START_MARGIN_MS = 60 * 1000;
+
+/** The cursor a followed turn is replayed from: a Redis entry id just before it. */
+function turnStartCursor(startedAt: string): string {
+    const startedMs = Date.parse(startedAt);
+    // Unreadable: the whole retained thread, which the job filter narrows down.
+    if (Number.isNaN(startedMs)) return '0';
+    return `${Math.max(0, startedMs - TURN_START_MARGIN_MS)}-0`;
+}
+
+/**
+ * When a frame was published, by the Redis entry ids in its cursor
+ * (``stream=<ms>-<n>|…``). A replayed frame is as old as its id says, so a
+ * replay of a lost turn is no sign that the turn is alive.
+ */
+function publishedAt(eventId: string | null): number {
+    const times = [...(eventId ?? '').matchAll(/=(\d+)-\d+/g)].map(match => Number(match[1]));
+    return times.length > 0 ? Math.max(...times) : Date.now();
+}
+
+/**
+ * The one client tool a following tab runs too: it asks the person a question
+ * and touches nothing else, so it may be on both screens. The gateway takes the
+ * first answer and refuses the second.
+ */
+const QUESTIONNAIRE_TOOL_SLUG = 'ask_user_questions';
 
 /**
  * How long a resumed reader waits for its first frame before giving up.
@@ -166,11 +202,12 @@ const REPLAY_SETTLE_MS = 1000;
 
 /**
  * The tool names the platform keeps for itself (``RESERVED_CLIENT_TOOL_NAMES``,
- * platform ADR-024): the Gateway refuses a job whose ``client_tools`` names one
- * (422 ``INVALID_CLIENT_TOOLS``), so one stray registration would fail every
- * message. Such a tool is left out of ``client_tools``, with a warning.
+ * platform ADR-024 and ADR-025): the Gateway refuses a job whose
+ * ``client_tools`` names one (422 ``INVALID_CLIENT_TOOLS``), so one stray
+ * registration would fail every message. Such a tool is left out of
+ * ``client_tools``, with a warning.
  */
-const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'run_sub_agent']);
+const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'read_file', 'run_sub_agent']);
 
 /**
  * How much of a thrown error's message reaches the model. Enough to say what
@@ -275,7 +312,20 @@ interface StreamSession {
     deferredClientCalls: Map<string, { event: any; payload: any }>;
     /** Fires once the replay burst goes quiet. See {@link _armReplayFlush}. */
     replayFlushTimer: ReturnType<typeof setTimeout> | null;
+    /**
+     * This tab only watches: another one sent the turn and answers for it. No
+     * client tool runs here and no preview opens by itself, and nothing is
+     * stored for a reload, which reads the history and follows afresh.
+     */
+    follows: boolean;
+    /** Ends a followed turn that never says it ended; ``null`` for our own. */
+    watch: TurnWatch | null;
+    /** Questionnaires on this page that the turn still waits on, by step. */
+    openQuestions: Set<string>;
 }
+
+/** What names a turn between this browser's tabs. The mint time is the turn's own, kept over a reload and a handoff. */
+const turnKeyOf = (session: StreamSession): string => `${session.conversationId}.${session.openedAtMs}`;
 
 /** The part of a session that survives a page load. */
 interface PersistedLiveTurn {
@@ -424,6 +474,9 @@ export class GatewayStreamClient implements StreamChatClient {
                 settledStepUuids: new Set(),
                 deferredClientCalls: new Map(),
                 replayFlushTimer: null,
+                follows: false,
+                watch: null,
+                openQuestions: new Set(),
             });
         }
     }
@@ -432,6 +485,9 @@ export class GatewayStreamClient implements StreamChatClient {
     private persistSession() {
         const liveTurns: Record<string, PersistedLiveTurn> = {};
         for (const [conversationId, session] of this.sessions) {
+            // A stored turn is this tab's own: a reload would resume it and
+            // run its client tools.
+            if (session.follows) continue;
             liveTurns[conversationId] = {
                 jobId: session.jobId,
                 streamUrl: session.streamUrl,
@@ -659,12 +715,18 @@ export class GatewayStreamClient implements StreamChatClient {
      * platform's host requests; the platform no longer sends them, ADR-024.)
      *
      * A conversation already parked, or one restored after a reload and never
-     * opened, has no reader showing it and is left as it is.
+     * opened, has no reader showing it and is left as it is. A turn this tab
+     * only followed is forgotten: coming back reads the history and follows it
+     * again.
      */
     parkStream(conversationId: string): void {
         const session = this.sessions.get(conversationId);
         if (!session || !session.abort) return;
         session.abort.abort();
+        if (session.follows) {
+            this._closeSession(session);
+            return;
+        }
         session.abort = null;
         session.generation += 1;
         // Held client calls are dropped; the replay asks them again when the
@@ -690,20 +752,26 @@ export class GatewayStreamClient implements StreamChatClient {
     /** Everything that would act on a session that is ending or being replaced. */
     private _retireSession(session: StreamSession): void {
         this._cancelReplayFlush(session);
+        session.watch?.stop();
+        session.watch = null;
     }
 
     /**
-     * Whether this conversation's turn can still be re-opened.
+     * Whether this conversation has a turn of this tab's own to re-open.
      *
      * Deliberately a question about the credential rather than about the job.
-     * A run the orchestrator abandoned keeps a non-terminal row indefinitely —
-     * nothing fails a stuck job — so believing a status field would raise a
-     * spinner that never resolves. A token, by contrast, either works or does
-     * not, and this client is the only thing that knows whether it holds one.
+     * A run the orchestrator abandoned can keep a non-terminal row — so
+     * believing a status field would raise a spinner that never resolves. A
+     * token, by contrast, either works or does not, and this client is the only
+     * thing that knows whether it holds one.
+     *
+     * ``false`` for a turn another tab sent, even while this one follows it:
+     * {@link followStream} is how such a turn is opened, and it brings its own
+     * end to the spinner.
      */
     hasLiveTurn(conversationId: string): boolean {
         const session = this.sessions.get(conversationId);
-        if (!session) return false;
+        if (!session || session.follows) return false;
         if (!this._tokenExpired(session)) return true;
         // Pruned on the way past rather than left to accumulate: an expired
         // entry can never become usable again. The readers are aborted first —
@@ -713,6 +781,7 @@ export class GatewayStreamClient implements StreamChatClient {
         session.abort?.abort();
         session.abort = null;
         this._retireSession(session);
+        releaseTurn(turnKeyOf(session));
         this.sessions.delete(conversationId);
         this.persistSession();
         return false;
@@ -735,8 +804,12 @@ export class GatewayStreamClient implements StreamChatClient {
         conversationId: string,
         jobId: string,
         streamUrl: string,
+        opts: { follows?: boolean; openedAtMs?: number } = {},
     ): StreamSession {
         const existing = this.sessions.get(conversationId);
+        // A followed turn's bookkeeping is not carried over: the page took its
+        // questionnaire down with it, and has to be asked again.
+        const carried = existing?.follows ? undefined : existing;
         if (existing) {
             existing.abort?.abort();
             // Retire its clocks too, or a held client tool call from the
@@ -751,7 +824,7 @@ export class GatewayStreamClient implements StreamChatClient {
             conversationId,
             jobId,
             streamUrl,
-            openedAtMs: Date.now(),
+            openedAtMs: opts.openedAtMs ?? Date.now(),
             abort: new AbortController(),
             generation: (existing?.generation ?? 0) + 1,
             knownJobIds: new Set([jobId]),
@@ -761,14 +834,21 @@ export class GatewayStreamClient implements StreamChatClient {
             // this every preview panel the turn produced would open again, in
             // order. A reload legitimately starts a fresh set: the host app's
             // panels are gone too, so re-firing is the correct behaviour there.
-            previewedStepUuids: existing?.previewedStepUuids ?? new Set(),
+            previewedStepUuids: carried?.previewedStepUuids ?? new Set(),
             // Carried for the same reason as the previews above: a park/resume
             // cycle replays the turn, and a client call this page already
             // answered must not be asked again.
-            settledStepUuids: existing?.settledStepUuids ?? new Set(),
+            settledStepUuids: carried?.settledStepUuids ?? new Set(),
             deferredClientCalls: new Map(),
             replayFlushTimer: null,
+            follows: opts.follows ?? false,
+            watch: null,
+            openQuestions: new Set(),
         };
+        // Re-opening the same turn keeps it; a new one lets the old one go.
+        if (existing && turnKeyOf(existing) !== turnKeyOf(session)) {
+            releaseTurn(turnKeyOf(existing));
+        }
         this.sessions.set(conversationId, session);
         this.persistSession();
         return session;
@@ -789,6 +869,7 @@ export class GatewayStreamClient implements StreamChatClient {
         if (this.sessions.get(session.conversationId) !== session) return;
         session.abort = null;
         this._retireSession(session);
+        releaseTurn(turnKeyOf(session));
         this.sessions.delete(session.conversationId);
         this.persistSession();
     }
@@ -804,6 +885,10 @@ export class GatewayStreamClient implements StreamChatClient {
      * handlers that processed them the first time. Nothing has to be
      * reconstructed from the database, and the questionnaire the user was
      * looking at before the reload comes back by itself.
+     *
+     * This is for the tab that sent the turn, which also runs its client tools.
+     * A duplicated tab holds a copy of the credential; it finds the turn taken
+     * ({@link claimTurn}) and follows it instead.
      */
     async resumeStream(
         conversationId: string,
@@ -823,13 +908,87 @@ export class GatewayStreamClient implements StreamChatClient {
 
         // Through _openSession so a second resume for the same conversation
         // retires the first rather than running two readers over one turn.
-        const session = this._openSession(conversationId, stored.jobId, stored.streamUrl);
-        // _openSession stamps a fresh mint time; the credential is the original
-        // one, so its age must be preserved or the TTL check would never expire.
-        session.openedAtMs = stored.openedAtMs;
-        this.persistSession();
+        // The credential is the original one, so its age goes along, or the TTL
+        // check would never expire.
+        const session = this._openSession(
+            conversationId, stored.jobId, stored.streamUrl, { openedAtMs: stored.openedAtMs }
+        );
+        const { generation } = session;
 
+        const isOwnTurn = await claimTurn(turnKeyOf(session));
+        if (this.sessions.get(conversationId) !== session || session.generation !== generation) {
+            return 'aborted';
+        }
+        if (!isOwnTurn) {
+            session.follows = true;
+            this.persistSession();
+            return this._follow(session, stored.openedAtMs, onEvent, onError);
+        }
         return this._runStream(session, onEvent, onError, { isResume: true });
+    }
+
+    /**
+     * Follow a turn that another tab, browser or device sent, to its end.
+     *
+     * The gateway gives the job's owner a stream credential of their own, but
+     * one that starts at the stream's tail: what the turn did so far would be
+     * missing, the half-written step above all, which is stored nowhere until it
+     * completes. So the replay is asked for by time instead — a
+     * ``Last-Event-ID`` just before the job was created, which Stream Edge
+     * prefers over the credential's own start — and arrives as it does for
+     * {@link resumeStream}.
+     *
+     * This tab only watches (see ``StreamSession.follows``): a client tool
+     * would otherwise run once in every tab that listens. And it does not trust
+     * the stream to end, or the job's status to be true: see {@link TurnWatch}.
+     *
+     * ``settled``: the turn is over and the stream did not show how; read the
+     * conversation again.
+     */
+    async followStream(
+        conversationId: string,
+        turn: FollowedTurn,
+        onEvent: (event: StreamEvent) => void,
+        onError: (error: Error) => void,
+    ): Promise<StreamOutcome> {
+        if (this.hasLiveTurn(conversationId)) {
+            return this.resumeStream(conversationId, onEvent, onError);
+        }
+        const session = this._openSession(conversationId, turn.jobUuid, '', { follows: true });
+        session.lastEventId = turnStartCursor(turn.startedAt);
+
+        const hasCredential = await this._refreshStreamUrl(session);
+        if (this.sessions.get(conversationId) !== session) return 'aborted';
+        if (!hasCredential) {
+            this._closeSession(session);
+            return 'expired';
+        }
+        return this._follow(session, turn.lastActivityAt, onEvent, onError);
+    }
+
+    /** Read a followed turn until it ends, by its stream or by its watch. */
+    private async _follow(
+        session: StreamSession,
+        lastActivityAt: number,
+        onEvent: (event: StreamEvent) => void,
+        onError: (error: Error) => void,
+    ): Promise<StreamOutcome> {
+        const watched: { verdict: TurnVerdict | null } = { verdict: null };
+        session.watch = new TurnWatch({
+            lastActivityAt,
+            readTurn: async () => {
+                const detail = await this.conversationClient.getConversationDetail(session.conversationId);
+                return turnStateOf(detail.jobs, session.jobId);
+            },
+            isAskingUser: () => session.openQuestions.size > 0,
+            onVerdict: verdict => {
+                watched.verdict = verdict;
+                session.abort?.abort();
+            },
+        });
+        const outcome = await this._runStream(session, onEvent, onError, { isResume: true });
+        this._closeSession(session);
+        return outcome === 'aborted' && watched.verdict ? watched.verdict : outcome;
     }
 
     private _indexJobsSteps(jobs: any[]): void {
@@ -1044,6 +1203,9 @@ export class GatewayStreamClient implements StreamChatClient {
         // successful create response carries a uuid, and a response without one
         // has already failed above.
         const session = this._openSession(conversationId, jobId ?? conversationId, streamUrl);
+        // Free, as the turn is new; held so that a copy of this tab leaves the
+        // turn's client tools to it.
+        void claimTurn(turnKeyOf(session));
         const outcome = await this._runStream(
             session, onEvent, onError, { isResume: false }
         );
@@ -1109,6 +1271,14 @@ export class GatewayStreamClient implements StreamChatClient {
             this.sessions.get(session.conversationId) === session
             && session.generation === generation;
 
+        // The connection is gone for good. In the tab that sent the turn that is
+        // an error with a button; one that follows has lost nothing but the view.
+        const giveUp = (error: Error): StreamOutcome => {
+            if (session.follows) return 'stalled';
+            onError(error);
+            return 'errored';
+        };
+
         while (true) {
             const abort = session.abort;
             if (!abort || abort.signal.aborted || !stillOurs()) return 'aborted';
@@ -1124,8 +1294,7 @@ export class GatewayStreamClient implements StreamChatClient {
             } catch (err) {
                 if (abort.signal.aborted || !stillOurs()) return 'aborted';
                 if (retries++ >= MAX_CONSECUTIVE_RETRIES) {
-                    onError(labelledError('errorStreamLost', `Stream-edge unreachable: ${err}`));
-                    return 'errored';
+                    return giveUp(labelledError('errorStreamLost', `Stream-edge unreachable: ${err}`));
                 }
                 await this._delay(RECONNECT_DELAY_MS);
                 continue;
@@ -1153,14 +1322,14 @@ export class GatewayStreamClient implements StreamChatClient {
             }
 
             if (!streamResponse.ok) {
-                onError(streamResponse.status >= 500
+                return giveUp(streamResponse.status >= 500
                     ? labelledError('errorServiceUnavailable', `Stream-edge ${streamResponse.status}`)
                     : labelledError('errorRequestRefused', `Stream-edge ${streamResponse.status}`, { status: streamResponse.status }));
-                return 'errored';
             }
 
             const idBeforeRead: string | null = session.lastEventId;
-            const armStallDeadline = opts.isResume && firstAttempt;
+            // A followed turn has its watch instead, which asks before it gives up.
+            const armStallDeadline = opts.isResume && firstAttempt && !session.follows;
             firstAttempt = false;
             const outcome = await this._readStream(
                 session,
@@ -1181,8 +1350,7 @@ export class GatewayStreamClient implements StreamChatClient {
                 remintedSinceProgress = false;
             }
             if (retries++ >= MAX_CONSECUTIVE_RETRIES) {
-                onError(labelledError('errorStreamLost', 'Stream connection lost'));
-                return 'errored';
+                return giveUp(labelledError('errorStreamLost', 'Stream connection lost'));
             }
             await this._delay(RECONNECT_DELAY_MS);
         }
@@ -1280,8 +1448,14 @@ export class GatewayStreamClient implements StreamChatClient {
 
                     // Which jobs belong to this turn. A delegated child is
                     // announced before it can publish anything, so adding it
-                    // here is always in time.
-                    if (event.type === 'sub_agent_started' && payload.child_job_uuid) {
+                    // here is always in time. Only when a job of this turn
+                    // announces it: another tab's turn in the same conversation
+                    // shares the stream, and its sub-agents are not ours.
+                    if (
+                        event.type === 'sub_agent_started'
+                        && payload.child_job_uuid
+                        && session.knownJobIds.has(String(event.job_uuid ?? session.jobId))
+                    ) {
                         session.knownJobIds.add(String(payload.child_job_uuid));
                         // A handoff child takes the turn over: the parent is
                         // finished and the child is now the job answering the
@@ -1314,6 +1488,8 @@ export class GatewayStreamClient implements StreamChatClient {
                     ) {
                         continue;
                     }
+
+                    session.watch?.heard(publishedAt(session.lastEventId));
 
                     // A terminal event ends the *turn* only when it says so.
                     // Several jobs now share one conversation-scoped stream, and
@@ -1363,6 +1539,7 @@ export class GatewayStreamClient implements StreamChatClient {
                         const stepUuid = String(payload.step_uuid);
                         session.settledStepUuids.add(stepUuid);
                         session.deferredClientCalls.delete(stepUuid);
+                        session.openQuestions.delete(stepUuid);
                         if (payload.tool_output !== undefined && payload.tool_output !== null) {
                             this.stepOutputs.set(stepUuid, parseToolOutput(payload.tool_output));
                         }
@@ -1370,8 +1547,11 @@ export class GatewayStreamClient implements StreamChatClient {
 
                     // Handle client-side tool call: fire callback, then ack
                     // (immediately for previews, or after the user submits an
-                    // interactive form — see _handleClientToolCall).
-                    if (event.type === 'client_tool_call') {
+                    // interactive form — see _handleClientToolCall). A call
+                    // another tab answers is only drawn.
+                    const runsElsewhere = event.type === 'client_tool_call'
+                        && this._runsElsewhere(session, event, payload);
+                    if (event.type === 'client_tool_call' && !runsElsewhere) {
                         this._onClientToolCall(session, event, payload, opts);
                     }
 
@@ -1397,6 +1577,7 @@ export class GatewayStreamClient implements StreamChatClient {
                             ...event,
                             payload,
                             content: event.type === 'token' ? (payload.text ?? '') : undefined,
+                            ...(runsElsewhere ? { runs_elsewhere: true } : {}),
                         },
                     };
                     onEvent(streamEvent);
@@ -1485,6 +1666,10 @@ export class GatewayStreamClient implements StreamChatClient {
             this.stepOutputs.set(String(step_uuid), parseToolOutput(tool_output));
         }
 
+        // Opening a panel by itself is for the page that asked for the result.
+        // The step's action still opens it here.
+        if (session.follows) return;
+
         const config = this.tools[tool_slug];
         if (!config || !isServerTool(config)) return;
 
@@ -1510,12 +1695,21 @@ export class GatewayStreamClient implements StreamChatClient {
     }
 
     /**
-     * Fire the registered callback for a client-side tool and POST the result
-     * so the suspended job resumes.  The callback may return synchronously
-     * (fire-and-forget preview) or a Promise that resolves once the user has
-     * acted (e.g. submitted a questionnaire form) — we await it either way and
-     * send whatever it resolves to back to the agent as the tool result.
+     * Whether a client tool call belongs to another tab.
+     *
+     * Every tab reading a conversation gets every call made in it, so without
+     * this a call would run once per tab: twice the side effect in the host
+     * application, although the gateway takes only the first answer. The tab
+     * that sent the turn is the one that answers. So a tab that follows runs
+     * nothing but the questionnaire, and a tab reading its own turn leaves alone
+     * a call from a turn it did not send.
      */
+    private _runsElsewhere(session: StreamSession, event: any, payload: any): boolean {
+        const isOtherTurn = event.job_uuid && !session.knownJobIds.has(String(event.job_uuid));
+        if (isOtherTurn) return true;
+        return session.follows && payload?.tool_slug !== QUESTIONNAIRE_TOOL_SLUG;
+    }
+
     /**
      * Decide whether a ``client_tool_call`` frame should run now, later, or not
      * at all.
@@ -1580,12 +1774,21 @@ export class GatewayStreamClient implements StreamChatClient {
         }
     }
 
+    /**
+     * Fire the registered callback for a client-side tool and POST the result
+     * so the suspended job resumes.  The callback may return synchronously
+     * (fire-and-forget preview) or a Promise that resolves once the user has
+     * acted (e.g. submitted a questionnaire form) — we await it either way and
+     * send whatever it resolves to back to the agent as the tool result.
+     */
     private async _handleClientToolCall(
         session: StreamSession,
         event: any,
         payload: any,
     ): Promise<void> {
         const { step_uuid, tool_slug, tool_input } = payload;
+        // Until its result arrives, whichever tab the answer came from.
+        if (tool_slug === QUESTIONNAIRE_TOOL_SLUG && step_uuid) session.openQuestions.add(String(step_uuid));
 
         // Default ack for side-effect-only tools that return nothing.
         let toolOutput: any = { status: 'previewed' };

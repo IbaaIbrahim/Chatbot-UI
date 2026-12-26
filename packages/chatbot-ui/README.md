@@ -20,6 +20,7 @@ changes — not on every streamed token.
 - [The conversation sidebar](#the-conversation-sidebar)
 - [Rich blocks: charts, tables and cards in an answer](#rich-blocks-charts-tables-and-cards-in-an-answer)
 - [Conversation files and artifacts](#conversation-files-and-artifacts)
+- [A running turn in another tab](#a-running-turn-in-another-tab)
 - [What the Gateway must serve](#what-the-gateway-must-serve)
 - [Your own layout](#your-own-layout)
 - [A fixed agent for one screen](#a-fixed-agent-for-one-screen)
@@ -30,6 +31,7 @@ changes — not on every streamed token.
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.1 (5.2)](#migrating-from-51-52)
 - [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
 - [Migrating from 4.5 (4.6)](#migrating-from-45-46)
@@ -793,10 +795,12 @@ messages
 `nextVersion`, `confirm`, `cancel`, `executingTool`, `confirmedExecuting`,
 `cancelled`); meta-tool steps (`metaSearchingTools`, `metaSearchedTools`,
 `metaLoadingTools`, `metaLoadedTools`, `metaSearchingSkills`,
-`metaSearchedSkills`, `metaLoadingSkill`, `metaLoadedSkill`, `metaRefused`¹ —
+`metaSearchedSkills`, `metaLoadingSkill`, `metaLoadedSkill`, `metaRefused`¹, and
+since 5.2 `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
+`metaFilePage`, `metaFilePages` —
 see [Meta-tool steps](#meta-tool-steps)); the activity section
 (`activityThoughts`¹, `activitySearches`¹, `activitySkillLoads`¹,
-`activityToolLoads`¹, `activityRanTool`, `activityRanToolTimes`¹,
+`activityToolLoads`¹, `activityFileReads`¹ (5.2), `activityRanTool`, `activityRanToolTimes`¹,
 `activityRanTools`¹, `activityUsedAgent`, `activityUsedAgents`¹,
 `activityAgentWorking`, `activityFailed`¹, `activitySeparator` — see
 [The activity section](#the-activity-section));
@@ -1547,6 +1551,75 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 | `DELETE artifacts/{uuid}` | Deleting an artifact (204). |
 | `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews and downloads. |
 
+## A running turn in another tab
+
+A conversation opened while its last turn is still running follows that turn to its
+end, in any tab, browser or device of the same user (since 5.2). The steps and the
+answer arrive live, the composer shows Stop, and the indicator goes when the run
+ends. *In 5.1 and earlier only the tab that sent the message did this; any other
+showed the step that was running when it opened, and never updated.*
+
+`GatewayStreamClient.followStream` does it. The provider calls it when a
+conversation opens, its last turn is running and this tab does not hold the turn's
+own stream credential.
+
+### Where it starts reading
+
+`POST jobs/{id}/stream-token` gives the job's owner a stream token, but one that
+starts at the end of the stream, and the part of the answer being written is stored
+nowhere else until its step completes. So the client asks for the turn from its
+start: it sends a `Last-Event-ID` one minute before the job's `created_at`, which
+Stream Edge prefers over the token's own start. The minute covers a difference
+between the database's clock and Redis's. Events of an earlier turn that fall inside
+it are dropped by their job.
+
+### Who runs the client tools
+
+**The tab that sent the message, and no other.** Every tab that reads a conversation
+receives every `client_tool_call`, and the Gateway takes only the first answer; that
+does not stop a second tab from *running* the tool.
+
+- A tab that follows shows the call as running until its result arrives. It runs no
+  `run` handler, and opens no `preview` by itself; the step's own action still
+  works.
+- The questionnaire (`ask_user_questions`) is the exception: it only asks the user,
+  so it shows in every tab. The first answer counts, and the form closes in the
+  others.
+- Approvals can be answered from any tab.
+- "Duplicate tab" copies the sending tab's credential. A Web Lock per turn tells the
+  copy that the turn is taken, and it follows. Without that browser API (a page on
+  plain HTTP) both tabs run the tools, as before 5.2.
+- A tab reading its own turn ignores a call from a turn another tab sent in the same
+  conversation.
+
+### What ends the indicator
+
+A job's row can go on saying `processing` after its run was lost, so the status is
+never believed alone. One of these always ends it:
+
+1. The stream's `end` or `error`.
+2. **The history says the turn is over.** After 20 seconds without an event the
+   client reads the conversation again, then less and less often, up to every five
+   minutes. If the turn is over, the transcript is replaced with the stored one. This
+   covers a stream that expired and a run the platform closed out elsewhere.
+3. **65 minutes without a sign of life**: no event, and no step started or finished.
+   The platform itself gives a silent run an hour. The chat then shows
+   `staleTurnNotice` and frees the composer. A turn already silent for that long when
+   the conversation opens is not followed at all.
+
+A turn that waits on the user, with an approval or a questionnaire on screen, waits
+for as long as they take.
+
+### Limits
+
+- A turn is followed when the conversation is opened. One sent from another tab later
+  shows once the conversation is opened again.
+- If the tab that sent the message is closed, a client tool call waits; no other tab
+  runs it. A reload of that tab picks it up while its stream token is valid (30
+  minutes from sending). After that the tab follows like any other.
+- The platform keeps a conversation's last 10,000 events, for a day. The beginning of
+  a longer turn is missing until the conversation is opened again after it ends.
+
 ## What the Gateway must serve
 
 What `GatewayStreamClient` calls, all under `/v1/user/` with the session's bearer
@@ -1554,12 +1627,12 @@ token:
 
 | Call | Used for |
 | --- | --- |
-| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; re-minting an expired stream token. Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
+| `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; a new stream token when the first expires, or to follow a turn [another tab sent](#a-running-turn-in-another-tab). Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
 | `GET conversations?limit&offset&q&starred` | Recents, Starred and search. Items carry `starred_at` on a Gateway that supports starring. |
-| `GET conversations/{id}` | Opening a conversation. |
+| `GET conversations/{id}` | Opening a conversation; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
@@ -1745,7 +1818,8 @@ tool, think — becomes a section, closed by default:
 - The header's words are the `activity*` labels, joined by `activitySeparator`
   with the first letter capitalised (in the chat's language) — so write them
   lower-case. The counts are plural labels (4.2): `activityThoughts`,
-  `activitySearches`, `activitySkillLoads`, `activityToolLoads`. One call reads
+  `activitySearches`, `activitySkillLoads`, `activityToolLoads`,
+  `activityFileReads`. One call reads
   `activityRanTool` ("ran web_search"), one tool called several times
   `activityRanToolTimes` ("ran web_search 3 times"), several tools
   `activityRanTools` ("ran 4 tools"); one sub-agent `activityUsedAgent`, several
@@ -1760,14 +1834,16 @@ tool, think — becomes a section, closed by default:
 
 ## Meta-tool steps
 
-A run finds the deferred tools it needs with `tool_search` and loads skills with
-`load_skill` (platform ADR-024 §6), and their steps render as one line saying what
+A run finds the deferred tools it needs with `tool_search`, loads skills with
+`load_skill` (platform ADR-024 §6) and opens a file of the conversation again with
+`read_file` (platform ADR-025 §6), and their steps render as one line saying what
 happened, not "Ran Search tools":
 
 | Step | While it runs | Once done |
 | --- | --- | --- |
 | `tool_search` | Searching tools… “query” | Loaded tools · Read checklist, Add to checklist — or, when it found none, Searched tools “query” |
 | `load_skill` | Loading skill… audit-planning | Loaded skill · audit-planning |
+| `read_file` | Reading file… pages 2–4 | Read file · report.pdf pages 2–4 |
 
 - "Loaded tools" lists the tools the search found (its `tool_reference` blocks),
   which the model can call at once, named the way every tool row is: the host's
@@ -1775,6 +1851,11 @@ happened, not "Ran Search tools":
   chat's language), then the slug title-cased (see
   [Internationalisation](#internationalisation)). A `select:a,b` query reads the
   same way. "Loaded skill" names the skill the model asked for.
+- "Read file" (since 5.2) names the file and, when it has more than one page, the
+  pages shown, both from the result's `file_ref` block. The call holds only the
+  file's id, so a running read names the pages it asked for alone. So does a read of
+  pages the conversation shows already, whose result holds no `file_ref`: "Read a
+  file", with the pages asked for.
 - **Transcripts from before ADR-024** hold the four meta-tools the platform had
   then, which still render as they did: `search_tools` and `search_skills`
   ("Searched tools “query”"), `load_tool` ("Loaded tools · Web search (1
@@ -1791,8 +1872,9 @@ happened, not "Ran Search tools":
   `ToolInvocation`. The words are the `meta*` labels:
   `metaLoadedTools: 'Loaded tools · {names}'` (the names joined as the
   language joins a list), `metaLoadedSkill: 'Loaded skill · {name}'`, a query in
-  `quotedText`, and the running/searched pairs. The skill and refusal labels stay
-  for the older transcripts.
+  `quotedText`, `metaReadFile: 'Read file · {name}'` with `metaFilePage` or
+  `metaFilePages` beside it, and the running/searched pairs. The skill and refusal
+  labels stay for the older transcripts.
 - For a renderer of your own, `describeMetaTool(slug, status, args, result,
   labels, toolName?, language?)` returns `{ text, detail? }`, or `null` where the generic
   row belongs; `isMetaTool(slug)` and `META_TOOL_SLUGS` say which steps qualify.
@@ -1818,8 +1900,9 @@ the browser runs the call when the model makes it:
 - **The platform's limits**, which refuse the whole job: a description of at most
   8 192 characters, all the definitions together at most 100 000 bytes, and at
   most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
-  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`) is
-  left out, with a warning, rather than failing every message.
+  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`, and
+  since 5.2 `read_file`) is left out, with a warning, rather than failing every
+  message.
 - **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
   the client no longer sends them.
 
@@ -2025,6 +2108,9 @@ which:
 | Receives | the agent's `tool_input` | the worker's `tool_output`, parsed |
 | Return value | posted back to resume the suspended job | ignored |
 | Fires on arrival | always — the job is waiting | unless `autoRun: false` |
+
+Both fire only in the tab that sent the message: see [A running turn in another
+tab](#a-running-turn-in-another-tab).
 
 **An entry carries one or the other, never both.** Writing both, or `autoRun` on a
 `run` entry, or `definition` on a `preview` entry, is a type error. That is the
@@ -2239,6 +2325,26 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 5.1 (5.2)
+
+**Not published yet** (2026-12-26): npm has 5.1.0, and so does `package.json`
+until the release.
+
+Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
+
+- **Added:** the `read_file` row, "Read file · report.pdf pages 2–4", for a run
+  that opens a file of the conversation again (platform ADR-025 §6; see
+  [Meta-tool steps](#meta-tool-steps)), and its count in the activity line ("read a
+  file"). 5.1 drew it as any other tool call.
+- **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
+  a job whose `client_tools` use it. An app's tool of that name is left out with a
+  warning: give it another.
+- **Labels:** `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
+  `metaFilePage`, `metaFilePages`, `activityFileReads` (plural) and
+  `toolNameReadFile`. `describeMetaTool`, `summarizeActivity` and
+  `describeLatestActivity` still take a label object without them, for the
+  library's English.
 
 ## Migrating from 5.0 (5.1)
 

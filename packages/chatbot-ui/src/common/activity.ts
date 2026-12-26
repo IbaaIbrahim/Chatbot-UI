@@ -1,5 +1,6 @@
 import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 import {
+    DEFAULT_LABELS,
     canonicalLanguage,
     formatLabel,
     formatPlural,
@@ -76,7 +77,7 @@ type DeprecatedActivityKey =
  * calls these helpers with a hand-made 4.1 object, by the 4.1 one/other
  * names (`activityThoughtOne` / `activityThoughtOther`, …), still may: each
  * renamed label it leaves out is read from its 4.1 names, else the library's
- * English.
+ * English. `activityFileReads` (5.2) may be left out too, for the English.
  */
 export type ActivityLabels = Given<Pick<
     ChatLabels,
@@ -90,7 +91,7 @@ export type ActivityLabels = Given<Pick<
     | 'activityAgentWorking'
     | 'activityFailed'
     | 'activitySeparator'
->> & Partial<Given<Pick<ChatLabels, RenamedActivityKey>>>
+>> & Partial<Given<Pick<ChatLabels, RenamedActivityKey | 'activityFileReads'>>>
     & Pick<DeprecatedLabelInputs, DeprecatedActivityKey>
     & MetaToolLabels;
 
@@ -162,8 +163,9 @@ function capitalise(text: string, language?: string): string {
 
 /**
  * The finished section's header: what happened, counted, in a fixed order —
- * thinking, searches, loads, tools, sub-agents — then how many failed. Each
- * count's form is the one `language`'s plural rules choose (see `formatPlural`).
+ * thinking, searches, loads, files read, tools, sub-agents — then how many
+ * failed. Each count's form is the one `language`'s plural rules choose (see
+ * `formatPlural`).
  */
 export function summarizeActivity(
     steps: MessageStep[],
@@ -178,6 +180,7 @@ export function summarizeActivity(
     let searches = 0;
     let skillLoads = 0;
     let toolLoads = 0;
+    let fileReads = 0;
     let failed = 0;
     const toolCalls: string[] = [];
     const agents: string[] = [];
@@ -197,6 +200,7 @@ export function summarizeActivity(
         if (slug === 'tool_search' || slug === 'search_tools' || slug === 'search_skills') searches += 1;
         else if (slug === 'load_skill') skillLoads += 1;
         else if (slug === 'load_tool') toolLoads += 1;
+        else if (slug === 'read_file') fileReads += 1;
         else if (isMetaTool(slug)) continue;
         else toolCalls.push(slug ? toolName(slug, step.toolName) : labels.toolName);
     }
@@ -206,6 +210,7 @@ export function summarizeActivity(
     if (searches) parts.push(count(labels.activitySearches, searches));
     if (skillLoads) parts.push(count(labels.activitySkillLoads, skillLoads));
     if (toolLoads) parts.push(count(labels.activityToolLoads, toolLoads));
+    if (fileReads) parts.push(count(labels.activityFileReads ?? DEFAULT_LABELS.activityFileReads, fileReads));
     if (toolCalls.length) {
         // One call names its tool; several calls to one tool name it and count
         // them; calls to several tools are counted.
