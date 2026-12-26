@@ -18,6 +18,7 @@ import { isClientTool, isServerTool } from '../common/toolConfig';
 import type { ClientToolConfig, ToolConfig } from '../common/toolConfig';
 import { blockLanguagesOf } from '../common/markdownBlocks';
 import { isLegacyHostRequest } from '../common/metaTools';
+import { creditStopLabel } from '../common/creditStop';
 import { labelledError } from '../common/i18n';
 import { QUESTIONNAIRE_TOOL_SLUG, type PendingClientToolCall } from '../common/pendingCalls';
 import { turnStateOf, type FollowedTurn } from '../common/runningTurn';
@@ -1565,8 +1566,11 @@ export class GatewayStreamClient implements StreamChatClient {
                             continue;
                         }
                         this._closeSession(session);
-                        // The platform's reason as it gave it; without one, the label.
-                        onError(payload.error_message
+                        // A stop for credits in the chat's own words. Any other: the
+                        // platform's reason as it gave it; without one, the label.
+                        const creditStop = creditStopLabel(payload.error_code);
+                        if (creditStop) onError(labelledError(creditStop, payload.error_message || 'The credits ran out'));
+                        else onError(payload.error_message
                             ? new Error(payload.error_message)
                             : labelledError('errorStreamFailed', 'Stream error'));
                         return 'errored';

@@ -855,7 +855,8 @@ the viewer (`editSend`, `subAgentFailed`, `closeWithShortcut`, `previousPage`,
 (`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `waitingForCapacity`,
 `waitingForCapacityIn`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
 `checkInRecorded`, `approvalInApp`, `approvalOnServer`, `approvalInAppWith`,
-`approvalOnServerWith`, `errorGeneric`, `errorTryAgain`, `errorGatewayUnreachable`,
+`approvalOnServerWith`, `errorGeneric`, `creditsStopped`, `creditsStoppedProvider`,
+`turnNotFinished` (5.2), `errorTryAgain`, `errorGatewayUnreachable`,
 `errorRateLimited`, `errorServiceUnavailable`, `errorRequestRefused`,
 `errorStreamLost`, `errorStreamFailed`, `errorNoStream`, `errorNoStreamBody`,
 `errorHttpStatus`, `errorNoResponseBody`, `uploadFailedStatus`,
@@ -2416,12 +2417,20 @@ Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
 - **Added:** `refreshIntervalSeconds`, off unless given: a chat left open shows what
   another tab or device sends. See [What another tab changes
   later](#what-another-tab-changes-later).
+- **Added:** a turn stopped because its credits ran out says so, with *Continue*, which
+  stays disabled until there are credits (asked about again every 30 seconds while the
+  chat is in view). A failed or given-up turn read back from the history now says it did
+  not finish, and the thread's last one can be continued; before, it looked like a turn
+  that had simply said no more. Needs a platform of 2026-12-26 or later for the reason.
+  `MessageStep.awaitsCredits` and `MessageProps.isOutOfCredits` carry it for a layout of
+  your own.
 - **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
   a job whose `client_tools` use it. An app's tool of that name is left out with a
   warning: give it another.
 - **Labels:** `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
   `metaFilePage`, `metaFilePages`, `activityFileReads` (plural) and
-  `toolNameReadFile`. `describeMetaTool`, `summarizeActivity` and
+  `toolNameReadFile`; `creditsStopped`, `creditsStoppedProvider` and `turnNotFinished`.
+  `describeMetaTool`, `summarizeActivity` and
   `describeLatestActivity` still take a label object without them, for the
   library's English.
 

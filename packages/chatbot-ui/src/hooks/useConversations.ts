@@ -20,6 +20,7 @@ import { DEFAULT_LABELS, type ChatLabels } from '../common/labels';
 import { createChatFormat } from '../common/i18n';
 import { isLegacyHostRequest } from '../common/metaTools';
 import { isJobOver } from '../common/pendingCalls';
+import { creditStopLabel } from '../common/creditStop';
 import { invokedSkillOf } from '../common/skills';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
@@ -391,6 +392,27 @@ export function turnJobsOf(jobs: ConversationJob[]): Map<string, string> {
 }
 
 /**
+ * What a turn that failed, or was given up, says after a reload, as the live one did
+ * (since 5.2; until then it looked like a turn that had simply said no more).
+ *
+ * Only the thread's last turn can be continued: a later message has already gone on
+ * from any other. A turn the user stopped is theirs, and says nothing.
+ */
+function stoppedStep(job: ConversationJob, isLast: boolean, labels: ChatLabels): MessageStep | null {
+    if (job.status !== 'failed' && job.status !== 'expired') return null;
+    const creditStop = creditStopLabel(job.error_code);
+    const label = creditStop ?? 'turnNotFinished';
+    return {
+        id: `${job.uuid}-error`,
+        type: 'error',
+        content: labels[label],
+        localizedContent: ({ format }) => format.labels[label],
+        recovery: isLast ? 'continue' : null,
+        awaitsCredits: Boolean(creditStop),
+    };
+}
+
+/**
  * A thread's jobs as the transcript's messages. What the chat writes itself
  * (a check-in's question, an approval's description) is in `labels`, the
  * labels in force when the thread loads.
@@ -443,6 +465,8 @@ export function jobsToMessageProps(
 
         // Assistant message
         const steps = mapSteps(job, labels, language);
+        const stop = stoppedStep(job, job === jobs[jobs.length - 1], labels);
+        if (stop) steps.push(stop);
         const finalText = extractFinalText(job.steps);
 
         // A handoff *parent* often has nothing to say — it decided to hand over

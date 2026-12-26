@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatbotProvider } from '../context/ChatbotContext';
 import { findTurnToFollow, TURN_SILENCE_LIMIT_MS } from '../common/runningTurn';
+import { DEFAULT_LABELS } from '../common/labels';
 import type { ToolConfig } from '../common/toolConfig';
 import { useChatActions, useChatState } from '../store/hooks';
 import { GatewayStreamClient } from './GatewayStreamClient';
@@ -842,5 +843,15 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => platform.publish('error', { error_message: 'The model refused.' }));
         expect(state.isBusy).toBe(false);
         expect(state.answer.steps).toMatchObject([{ type: 'error', recovery: null }]);
+    });
+
+    it('offers Continue on a turn stopped for credits, in the words of the chat', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await sendFrom(newTab());
+        platform.publish('token', { text: 'Two pages so far.' });
+        await openChat();
+        await during(() => platform.publish('error', { error_code: 'credits_exhausted', error_message: 'You have used all your credits.' }));
+        const [stop] = state.answer.steps!.filter((step: { type: string }) => step.type === 'error');
+        expect(stop).toMatchObject({ content: DEFAULT_LABELS.creditsStopped, recovery: 'continue', awaitsCredits: true });
     });
 });

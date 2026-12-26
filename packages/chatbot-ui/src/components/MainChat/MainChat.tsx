@@ -31,6 +31,7 @@ export interface MainChatProps {
  */
 export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, className = '', style }) => {
     const messages = useChatState(s => s.messages);
+    const isOutOfCredits = useChatState(s => s.credits?.can_run === false);
     const activeConversationId = useChatState(s => s.activeConversationId);
     const isBusy = useChatState(s => s.isThinking || s.isResuming);
     const registeredTools = useChatState(s => s.registeredTools);
@@ -157,6 +158,7 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
                                             onReject={message.onReject ?? actions.rejectApproval}
                                             onRetry={message.onRetry ?? onRetry}
                                             onContinue={message.onContinue ?? onContinue}
+                                            isOutOfCredits={isOutOfCredits}
                                             isTurnComplete={!isLiveTurn}
                                             shouldAnimate={false}
                                         />

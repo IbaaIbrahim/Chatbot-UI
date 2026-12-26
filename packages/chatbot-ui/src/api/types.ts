@@ -499,6 +499,8 @@ export interface ConversationJob {
     uuid: string;
     user_prompt: string;
     status: string;
+    /** Why a failed or expired job ended, as a code. From a platform of 2026-12-26 or later. */
+    error_code?: string | null;
     total_steps: number | null;
     total_input_tokens: number | null;
     total_output_tokens: number | null;

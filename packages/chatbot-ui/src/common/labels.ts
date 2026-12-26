@@ -635,6 +635,12 @@ export interface ChatLabels extends DeprecatedLabels {
     approvalOnServerWith: string;
     /** A turn that failed with no reason given. */
     errorGeneric: string;
+    /** A turn stopped because the user's or the organization's credits ran out. Since 5.2. */
+    creditsStopped: string;
+    /** The same, when it was the account behind the organization that ran out. Since 5.2. */
+    creditsStoppedProvider: string;
+    /** A turn read back from the history that failed or was given up. Since 5.2. */
+    turnNotFinished: string;
     /** After a reason a retry may fix, on a line of its own. */
     errorTryAgain: string;
     errorGatewayUnreachable: string;
@@ -1148,6 +1154,9 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     approvalInAppWith: 'The assistant wants to run {tool} in this app with:',
     approvalOnServerWith: 'The assistant wants to run {tool} on the server with:',
     errorGeneric: 'Something went wrong. Please try again.',
+    creditsStopped: "The credits ran out, so this stopped here. What was done so far is kept, and you can continue it once they're renewed or raised.",
+    creditsStoppedProvider: 'The account behind your organization ran out of credits, so this stopped here. What was done so far is kept, and you can continue it once it has some.',
+    turnNotFinished: 'This turn stopped before it finished.',
     errorTryAgain: 'Please try again.',
     errorGatewayUnreachable: 'Gateway unreachable',
     errorRateLimited: 'Too many requests just now. Please try again shortly.',

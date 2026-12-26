@@ -110,6 +110,8 @@ export interface MessageStep {
      * it gets no button and is replaced when the wait ends.
      */
     recovery?: 'retry' | 'continue' | null;
+    /** An `error` step of a turn stopped for credits: its button waits until there are some (`isOutOfCredits`). */
+    awaitsCredits?: boolean;
 }
 
 export interface MessageProps {
@@ -168,6 +170,8 @@ export interface MessageProps {
     onRetry?: () => void;
     /** Pick up a turn that produced output and then stopped. */
     onContinue?: () => void;
+    /** The user cannot start a turn for want of credits: *Continue* on one stopped for that is disabled. */
+    isOutOfCredits?: boolean;
     /**
      * Whether this turn has finished. Defaults to `true`.
      *
@@ -599,6 +603,7 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                                             text={step.localizedContent?.(localize) ?? step.content}
                                             onRetry={props.onRetry}
                                             onContinue={props.onContinue}
+                                            isOutOfCredits={props.isOutOfCredits}
                                         />
                                     );
                                 }
@@ -1004,12 +1009,14 @@ const ErrorBlock = ({
     text,
     onRetry,
     onContinue,
+    isOutOfCredits,
 }: {
     step: MessageStep;
     /** What it says, in the language in force: the step's `localizedContent`, else its `content`. */
     text: string | undefined;
     onRetry?: () => void;
     onContinue?: () => void;
+    isOutOfCredits?: boolean;
 }) => {
     const labels = useLabels();
     const action = step.recovery === 'continue'
@@ -1038,6 +1045,7 @@ const ErrorBlock = ({
                     type="button"
                     className="cb-error-action"
                     onClick={action.handler}
+                    disabled={Boolean(step.awaitsCredits && isOutOfCredits)}
                 >
                     {action.label}
                 </button>
