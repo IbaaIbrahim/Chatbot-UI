@@ -21,6 +21,7 @@ import { useMcpServers } from '../hooks/useMcpServers';
 import { withEditable } from '../common/standingContext';
 import { summarizeUsage } from '../common/usageSummary';
 import { creditAlertFor, creditAlertKey } from '../common/creditAlert';
+import { awaitsCredits } from '../common/creditStop';
 import { resolveChatbotConfig } from '../common/chatbotConfig';
 import { formattingLocale, labelledError } from '../common/i18n';
 import { blockLanguagesOf } from '../common/markdownBlocks';
@@ -50,6 +51,9 @@ const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = R
  * one; past the second the title appears on the next read anyway.
  */
 const TITLE_REFRESH_DELAYS_MS = [3000, 8000];
+
+/** How often a user with no credits left is asked about again while the chat is in view. */
+const CREDITS_RECHECK_SECONDS = 30;
 
 const CONFIG_GROUPS = ['icons', 'header', 'composer', 'sidebar', 'greeting', 'markdown'] as const;
 const CONFIG_LISTS = ['suggestions', 'quickActions', 'featureCards'] as const;
@@ -608,6 +612,13 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     useEffect(() => {
         if (isOpen && creditAlertsOn) void refreshCredits();
     }, [isOpen, creditAlertsOn, refreshCredits]);
+
+    // Out of credits, the composer and a stopped turn's *Continue* are both waiting
+    // for the figures to change, and a renewal happens somewhere else.
+    const isWaitingForCredits = credits?.can_run === false || awaitsCredits(messages);
+    useRefreshEvery(CREDITS_RECHECK_SECONDS, isOpen && creditAlertsOn && isWaitingForCredits, async () => {
+        await refreshCredits();
+    });
 
     // --- The composer, which registers itself when it mounts ---
     const composerRef = useRef<ComposerControl | null>(null);

@@ -10,6 +10,7 @@ import { StepPath, appendStepAt, appendTextAt, patchStepAt, setConfirmStatus } f
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
+import { isCreditStop } from '../common/creditStop';
 import type { FollowedTurn } from '../common/runningTurn';
 
 export interface UseStreamChatOptions {
@@ -165,6 +166,7 @@ export function describeStreamError(
 ): string {
     const detail = describeLabelledError(error, labels, language) ?? error?.message?.trim();
     if (!detail) return labels.errorGeneric;
+    if (isCreditStop(error)) return detail;
     const permanent = NON_RETRYABLE_ERROR_PATTERNS.some((pattern) => pattern.test(detail));
     return permanent ? detail : `${detail}\n\n${labels.errorTryAgain}`;
 }
@@ -900,6 +902,7 @@ export const useStreamChat = ({
                             recovery: producedSomething
                                 ? ('continue' as const)
                                 : canRetry ? ('retry' as const) : null,
+                            awaitsCredits: isCreditStop(error),
                         },
                     ],
                 };
