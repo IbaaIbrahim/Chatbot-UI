@@ -10,8 +10,10 @@ import {
     findPendingClientToolCalls,
     useConversations,
 } from '../hooks/useConversations';
+import { isStepSettled } from '../hooks/subAgentSteps';
 import { isClientTool } from '../common/toolConfig';
-import type { ToolConfig } from '../common/toolConfig';
+import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
+import { findTurnToFollow } from '../common/runningTurn';
 import { isLegacyHostRequest } from '../common/metaTools';
 import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
 import type { McpServersAdapter, SkillsAdapter, StandingContextService } from '../store/types';
@@ -350,14 +352,15 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
 
     // --- The built-in questionnaire tool ---
     const [pendingQuestionnaire, setPendingQuestionnaire] = useState<{
+        stepUuid: string;
         questions: QuestionSpec[];
         resolve: (formatted: string) => void;
     } | null>(null);
 
-    const handleAskUserQuestions = useCallback((data: any): Promise<string> => {
+    const handleAskUserQuestions = useCallback((data: any, context: ToolCallContext): Promise<string> => {
         const questions: QuestionSpec[] = Array.isArray(data?.questions) ? data.questions : [];
         return new Promise<string>(resolve => {
-            setPendingQuestionnaire({ questions, resolve });
+            setPendingQuestionnaire({ stepUuid: context.step_uuid, questions, resolve });
         });
     }, []);
 
@@ -420,6 +423,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         isStopping,
         sendMessage: sendStreamMessage,
         resumeTurn,
+        followTurn,
         retryTurn,
         continueTurn,
         stopTurn,
@@ -435,6 +439,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         getLabels,
         getLanguage,
     });
+
+    // Answered in another tab: the form goes, as there is nothing left to answer.
+    const pendingStepUuid = pendingQuestionnaire?.stepUuid;
+    useEffect(() => {
+        if (pendingStepUuid && isStepSettled(messages, pendingStepUuid)) setPendingQuestionnaire(null);
+    }, [messages, pendingStepUuid]);
 
     const usageSummary = useMemo(
         () => summarizeUsage(messages, isThinking || isResuming),
@@ -455,6 +465,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         fetchConversations,
         loadMore,
         selectConversation,
+        readConversation,
         newChat,
         deleteConversation,
         setStarred,
@@ -667,18 +678,35 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
 
     const applyLoadedConversation = useCallback(
         async (id: string, detail: ConversationDetail) => {
+            const readAgain = async () => {
+                try {
+                    const loaded = await readConversation(id);
+                    // The user may have opened another thread meanwhile.
+                    if (gateway?.getConversationId?.() !== id) return;
+                    loadConversation(loaded.messages, collectPendingApprovals(loaded.detail.jobs));
+                } catch (error) {
+                    console.error('[ChatbotProvider] could not read the finished turn', error);
+                }
+            };
             if (gateway?.hasLiveTurn?.(id)) {
                 const jobId = gateway.getLiveJobId?.(id);
                 if (jobId) {
-                    void resumeTurn(id, `${jobId}-assistant`);
+                    void resumeTurn(id, `${jobId}-assistant`, readAgain);
                     return;
                 }
+            }
+            // Running, and not from this tab: watch it. Its client tools are
+            // for the tab that sent it, so none is answered from here either.
+            const runningTurn = gateway?.followStream ? findTurnToFollow(detail.jobs, Date.now()) : null;
+            if (runningTurn) {
+                void followTurn(id, runningTurn, readAgain);
+                return;
             }
             const pending = findPendingClientToolCalls(detail.jobs);
             if (pending.length === 0) return;
             await answerPendingCall(pending[0]);
         },
-        [gateway, resumeTurn, answerPendingCall]
+        [gateway, resumeTurn, followTurn, readConversation, loadConversation, answerPendingCall]
     );
 
     const handleSelectConversation = useCallback(
