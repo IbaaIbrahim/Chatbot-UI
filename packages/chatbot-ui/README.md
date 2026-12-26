@@ -1556,7 +1556,8 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 A conversation opened while its last turn is still running follows that turn to its
 end, in any tab, browser or device of the same user (since 5.2). The steps and the
 answer arrive live, the composer shows Stop, and the indicator goes when the run
-ends. *In 5.1 and earlier only the tab that sent the message did this; any other
+ends. The conversation list is read again then, so a new conversation gets its title
+there too. *In 5.1 and earlier only the tab that sent the message did this; any other
 showed the step that was running when it opened, and never updated.*
 
 `GatewayStreamClient.followStream` does it. The provider calls it when a
