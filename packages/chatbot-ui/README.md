@@ -480,7 +480,7 @@ divider follows it when the menu has other entries.
   }
   ```
 
-  A view can be a route rather than a placement: Flowdit lists its `/ai` page as
+  A view can be a route rather than a placement: one host lists its `/ai` page as
   "Full page", whose `onSelect` navigates there.
 - **Narrowing and hiding:** `header.allowedViews: ['floating', 'sidebar']` keeps
   only those ids (of either kind), and `header.switchView: false` removes the
@@ -1794,7 +1794,7 @@ deferred tools the turn needs with `tool_search` and loads skills with
 `load_skill` (see [Meta-tool steps](#meta-tool-steps)). A thread already bound to
 an agent on the server — started with one, or handed to one — keeps it either way.
 
-A screen built around one specialist — Flowdit's "create a template with AI",
+A screen built around one specialist — a "create a template with AI" page,
 say — binds that agent on its own client:
 
 ```ts
@@ -2413,7 +2413,7 @@ Things to know while linked:
   `labelPlaceholders`, `missingTranslations`), read the linked package's
   source, `src/common/i18n.ts`, which imports nothing but `labels.ts`. A host
   test should *fail* rather than skip when neither has the catalogue: a skipped
-  check is one nobody runs (Flowdit's `locales.test.ts` does this).
+  check is one nobody runs (one host's `locales.test.ts` does this).
 - **Two copies of `@types/react`.** The linked package resolves React's types
   from this workspace, so a host's `React.ReactNode` may not be assignable to the
   library's (`Type 'bigint' is not assignable to type 'ReactNode'`). Pass elements
@@ -2427,11 +2427,18 @@ before it, `yarn install` in the host fails to resolve the version.
 
 ## Migrating from 5.1 (5.2)
 
-**Not published yet** (2026-12-26): npm has 5.1.0, and so does `package.json`
-until the release.
-
 Nothing a 5.1 host does has to change, unless it registers a tool named `read_file`.
 
+- **Added:** a conversation opened while its last turn runs follows that turn to its end,
+  in any tab, browser or device of the same user, and gets the conversation's new title
+  with it. A client of your own may do it with `StreamChatClient.followStream`, which is
+  optional; `StreamOutcome` has `settled` for it. See [A running turn in another
+  tab](#a-running-turn-in-another-tab).
+- **Changed:** opening a conversation never runs a host tool from its history, as the tab
+  that sent the message may be running it. 5.1 ran the first one it found waiting. The
+  questionnaire is still asked, in every tab, for as long as it waits.
+- **Changed:** a call that waits on somebody is drawn in progress when a conversation is
+  read back, and one held for an approval as its card alone; 5.1 drew both as failed.
 - **Added:** the `read_file` row, "Read file · report.pdf pages 2–4", for a run
   that opens a file of the conversation again (platform ADR-025 §6; see
   [Meta-tool steps](#meta-tool-steps)), and its count in the activity line ("read a
@@ -2447,7 +2454,8 @@ Nothing a 5.1 host does has to change, unless it registers a tool named `read_fi
   `MessageStep.awaitsCredits` and `MessageProps.isOutOfCredits` carry it for a layout of
   your own.
 - **Changed:** the moving mark stays for as long as the turn runs, with a phrase beside it
-  that changes every few seconds. See [The working indicator](#the-working-indicator).
+  that changes every few seconds. See [The working indicator](#the-working-indicator);
+  `WorkingIndicator` draws it in a layout of your own.
   Nothing says *Waiting for capacity…* any more: `waitingForCapacity` and
   `waitingForCapacityIn` are deprecated, still accepted and shown nowhere, and the chat
   adds no `notice` step of its own. Translate `workingWords`; without it the phrases are
@@ -2465,8 +2473,7 @@ Nothing a 5.1 host does has to change, unless it registers a tool named `read_fi
 
 ## Migrating from 5.0 (5.1)
 
-**Not published yet** (2026-12-17): like 5.0, develop against it linked. It needs
-a platform with the invoked skill (its `refactor/mcp-standards` line, 2026-12-17):
+Published 2026-12-23. It needs a platform with the invoked skill (its `refactor/mcp-standards` line, 2026-12-17):
 an older Gateway ignores `invoked_skill`, and the run still reads the `/name` the
 message starts with.
 
@@ -2524,10 +2531,7 @@ Nothing a 5.0 host does changes. New, all optional:
 
 ## Migrating from 4.6 (5.0)
 
-**Not published yet** (2026-12-16): npm has 4.6.0, and `package.json` says
-5.0.0. Develop against it linked (see [Developing against a linked
-host](#developing-against-a-linked-host)); bump a host's dependency to `^5.0.0`
-only once it is published.
+Published 2026-12-16.
 
 **For the platform's ADR-024** (its `refactor/mcp-standards` line, 2026-12-10 and
 2026-12-11), which removed the host catalogue and the client skills a browser
@@ -2579,10 +2583,7 @@ empty; 4.6 makes no such request.
 
 ## Migrating from 4.1 (4.2)
 
-**Not published yet** (2026-10-18): npm has 4.1.0, and `package.json` says
-4.2.0. Develop against it linked (see [Developing against a linked
-host](#developing-against-a-linked-host)); bump a host's dependency to `^4.2.0`
-only once it is published, or `yarn install` there fails to resolve it.
+Published 2026-10-22.
 
 4.2.0 keeps a 4.1 host working (2026-10-18). Its layout is additive: a host in
 a left-to-right page sees no change, pixel for pixel, and needs no change — but
