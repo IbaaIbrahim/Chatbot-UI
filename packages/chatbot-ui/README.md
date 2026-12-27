@@ -31,6 +31,7 @@ changes — not on every streamed token.
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.2 (5.3)](#migrating-from-52-53)
 - [Migrating from 5.1 (5.2)](#migrating-from-51-52)
 - [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
@@ -1413,6 +1414,28 @@ to keep:
   provider keeps fetched files' object URLs in a bounded cache (60 files or
   48 MB, least recently used out first) and lets a deleted artifact's go at once.
 
+### The files of a call
+
+Since 5.3. A platform tool's result may name files for the user, and the chat draws them
+under the call, live and after a reload: an image as itself, several as tiles, any other
+file as its row with its download. Either opens in the viewer.
+
+- **Which files.** The ones the call made, under `generated_files` (an image from
+  `generate_image`), and the ones it shows, under `sent_files`: with the platform's
+  `send_user_file` the model shows a file of the conversation again, whoever made it. An
+  entry is `{ attachment_uuid | file_id, job_uuid, filename, content_type, size_bytes }`. The
+  chat goes by these lists, never by the tool's name, and draws a file named twice in one
+  answer once.
+- It stays in view under its closed [activity section](#the-activity-section), and a
+  sub-agent's files are drawn there too, not inside its closed block.
+- It needs `storageApiUrl` and `accessToken`: an image is fetched with the user's token
+  once it comes near the visible part of the chat, any other file when it is opened. A
+  `url` in the result is not used.
+- The chat hears of a file a moment before the platform has recorded it, so a 404 is
+  asked about again for 15 s. After that, or at any other failure, the image's place
+  says it is unavailable; pressing it tries again, in the viewer.
+- A failed call draws none.
+
 ### Saving a file or an artifact
 
 A file is stored against a **turn**: `saveFile(jobUuid, file, options)` — the
@@ -1550,7 +1573,7 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 | `GET artifacts?limit&offset&q&kind` | `listArtifacts` (saved artifacts only); answers `data.artifacts.{items, pagination}`. |
 | `GET artifacts/{uuid}` | `getArtifact`, with `spec`. |
 | `DELETE artifacts/{uuid}` | Deleting an artifact (204). |
-| `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews and downloads. |
+| `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews, downloads, and the images of a call. |
 
 ## A running turn in another tab
 
@@ -1911,6 +1934,8 @@ tool, think — becomes a section, closed by default:
 - **Live** means a step in it is running, or it is the turn's newest item while
   the turn goes on (`isTurnComplete: false`). A thread loaded from history shows
   every section finished.
+- **The files its calls made or show** are drawn under it, always in view: see [The files
+  of a call](#the-files-of-a-call).
 - An action placed on its step (`placement: 'step'`) is inside the section, one
   click away; `'turn'` and `'turn-end'` actions are hoisted to the turn's row as
   before, so a result the user must act on is never hidden.
@@ -1999,9 +2024,9 @@ the browser runs the call when the model makes it:
 - **The platform's limits**, which refuse the whole job: a description of at most
   8 192 characters, all the definitions together at most 100 000 bytes, and at
   most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
-  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`, and
-  since 5.2 `read_file`) is left out, with a warning, rather than failing every
-  message.
+  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`, since 5.2
+  `read_file`, and since 5.3 `send_user_file`) is left out, with a warning, rather than
+  failing every message.
 - **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
   the client no longer sends them.
 
@@ -2424,6 +2449,22 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 5.2 (5.3)
+
+**Not published yet** (2026-12-27): npm has 5.2.0, and so does `package.json` until the
+release. Nothing a 5.2 host does has to change, unless it registers a tool named
+`send_user_file`.
+
+- **Added:** the files a tool made, and those the model shows with the platform's
+  `send_user_file`, are drawn under the call, an image as itself. See [The files of a
+  call](#the-files-of-a-call). A host that opened `generate_image`'s result itself, with a
+  `preview` or a client tool, no longer needs to.
+- **Reserved:** `send_user_file` is the platform's own name now: an app's tool of that name is
+  left out with a warning, as the Gateway would refuse every message with it.
+- **Label:** `toolNameSendUserFile`.
+- **Fixed:** in a page that indents every `ul`, the rows of the files panel and the
+  Artifacts view stood in from their heading.
 
 ## Migrating from 5.1 (5.2)
 

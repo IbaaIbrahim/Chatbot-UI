@@ -6,13 +6,15 @@ import { ToolInvocation, ToolActionControl } from '../ToolInvocation/ToolInvocat
 import { hasHostDisplayName, resolveToolDisplayName, type ToolActionPlacement, type ToolConfig, type ToolPresentation } from '../../common/toolConfig';
 import { describeMetaTool, isMetaTool } from '../../common/metaTools';
 import { describeLatestActivity, groupActivity, isStepRunning, summarizeActivity, type ActivityLine } from '../../common/activity';
+import { withCallFiles } from '../../common/callFiles';
 import { ConfirmButtons, ConfirmStatus } from '../ConfirmButtons/ConfirmButtons';
 import type { ContextFigures, RunUsage, TreeFigures, UsageFigures } from '../../api/types';
 import { AuthenticatedImage } from '../AuthenticatedImage/AuthenticatedImage';
 import { BlinkingIndicator } from '../BlinkingIndicator/BlinkingIndicator';
 import { MessageActions } from '../MessageActions/MessageActions';
 import { BranchNavigator } from '../BranchNavigator/BranchNavigator';
-import { useChatFormat, useChatLanguage, useLabels, useMarkdownConfig } from '../../store/hooks';
+import { CallFiles } from '../CallFiles/CallFiles';
+import { useChatFormat, useChatLanguage, useLabels, useMarkdownConfig, useStorageClient } from '../../store/hooks';
 import { formatLabel, type ChatLabels } from '../../common/labels';
 import type { ChatFormat } from '../../common/i18n';
 import { toPlainText } from '../../common/markdownBlocks';
@@ -313,6 +315,7 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
     const localize = useLocalizeContext(props.tools);
     const nameTool = localize.toolName;
     const { blockRenderers } = useMarkdownConfig();
+    const storage = useStorageClient();
     // Rich blocks are how the assistant presents an answer. A user's message
     // stays as they wrote it — a fence they pasted is code, and "Copy" gives
     // their own text back (design §3.4; review of 2026-10-14).
@@ -439,11 +442,14 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
         // Runs of thinking, tool calls and sub-agents are drawn as one activity
         // section each (common/activity.ts): the working between two pieces of
         // the answer is one row, not one row per step.
-        const groupedRenderItems = groupActivity(steps);
+        const activityItems = groupActivity(steps);
 
-        // Collected at this level only. A nested bubble renders the steps of one
-        // sub-agent and knows nothing of the turn, so letting it build its own
-        // row would put the same control on screen once per nesting level.
+        // Both collected at this level only. A nested bubble renders the steps of
+        // one sub-agent and knows nothing of the turn, so letting it draw its own
+        // would put the same file or control on screen once per nesting level.
+        const groupedRenderItems = props.embedded || !storage
+            ? activityItems
+            : withCallFiles(activityItems, (job, attachment) => storage.fileDownloadUrl(job, attachment));
         const hoistedActions = props.embedded
             ? []
             : collectHoistedActions(steps, props, props.isTurnComplete !== false, labels);
@@ -518,12 +524,16 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                         </div>
                     ) : (
                         <div className="cb-steps-container">
-                            {groupedRenderItems.map((item, itemIndex) => {
+                            {groupedRenderItems.map(item => {
+                                if (item.type === 'files') {
+                                    return <CallFiles key={`files-${item.id}`} files={item.files} />;
+                                }
+
                                 if (item.type === 'activity') {
-                                    // Live while a step in it runs, or while it is
-                                    // the turn's latest item and the turn goes on.
+                                    // Live while a step in it runs, or while it has
+                                    // the turn's latest step and the turn goes on.
                                     const live = item.steps.some(isStepRunning)
-                                        || (props.isTurnComplete === false && itemIndex === groupedRenderItems.length - 1);
+                                        || (props.isTurnComplete === false && item.steps[item.steps.length - 1] === steps[steps.length - 1]);
                                     return (
                                         <ActivityGroup
                                             key={`activity-${item.steps[0].id}`}

@@ -783,6 +783,8 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameLoadSkill: string;
     /** `read_file`. Since 5.2. */
     toolNameReadFile: string;
+    /** `send_user_file`. Since 5.3. */
+    toolNameSendUserFile: string;
 }
 
 /** The labels by their current names: {@link ChatLabels} without the deprecated ones. */
@@ -1236,6 +1238,7 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     toolNameSearchSkills: 'Search skills',
     toolNameLoadSkill: 'Load skill',
     toolNameReadFile: 'Read file',
+    toolNameSendUserFile: 'Show file',
 };
 
 /** A label's name. The deprecated 4.1 names ({@link DeprecatedLabelKey}) are not label names. */
