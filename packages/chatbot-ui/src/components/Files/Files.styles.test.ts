@@ -104,6 +104,11 @@ describe('Files.css', () => {
         expect(valueOf(':root .cb-files-panel .cb-files-segment', 'padding-inline')).toBe('12px 10px');
     });
 
+    it("keeps a host's indent and margins for `ul` out of the lists", () => {
+        expect(valueOf(':root .cb-files-list', 'margin-block')).toBe('0');
+        expect(valueOf(':root .cb-files-list', 'padding')).toBe('0');
+    });
+
     it('fades the scrim without moving it; the dialog alone rises', () => {
         expect(valueOf('.cb-files-overlay', 'animation')).toMatch(/^cb-files-scrim-in /);
         const scrimIn = /@keyframes cb-files-scrim-in\s*\{([\s\S]*?)\n\}/.exec(filesCss);

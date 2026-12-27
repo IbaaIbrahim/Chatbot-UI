@@ -434,7 +434,7 @@ export function normalizeConversationFile(
 ): ConversationFile | null {
     if (!raw || typeof raw !== 'object') return null;
     const record = raw as Record<string, unknown>;
-    const attachmentUuid = text(record.attachment_uuid ?? record.uuid ?? record.id);
+    const attachmentUuid = text(record.attachment_uuid ?? record.file_id ?? record.uuid ?? record.id);
     const jobUuid = text(record.job_uuid);
     if (!attachmentUuid || !jobUuid) return null;
 
