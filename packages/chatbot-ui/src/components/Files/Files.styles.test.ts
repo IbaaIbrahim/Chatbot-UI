@@ -358,6 +358,8 @@ function componentStylesheets(): Array<{ file: string; css: string }> {
     const root = new URL('../', import.meta.url);
     return readdirSync(root, { recursive: true, encoding: 'utf8' })
         .filter(file => file.endsWith('.css'))
+        // Windows separates them with a backslash; the tests name a file with a slash.
+        .map(file => file.replace(/\\/g, '/'))
         .sort()
         .map(file => ({ file, css: uncomment(readFileSync(new URL(file, root), 'utf8')) }));
 }
