@@ -7,8 +7,9 @@ import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
 import { collectPendingApprovals, useConversations } from '../hooks/useConversations';
 import type { MessageProps } from '../components/MessageBubble/MessageBubble';
-import { isStepSettled } from '../hooks/subAgentSteps';
+import { isStepSettled } from '../hooks/messageSteps';
 import { useRefreshEvery } from '../hooks/useRefreshEvery';
+import { useSessions } from '../hooks/useSessions';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
 import { findPendingClientToolCalls, isQuestionnaire, type PendingClientToolCall } from '../common/pendingCalls';
@@ -37,6 +38,7 @@ import type {
     ChatServices,
     ChatSnapshot,
     ComposerControl,
+    OpenedSession,
 } from '../store/types';
 
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
@@ -455,11 +457,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         if (pendingStepUuid && isStepSettled(messages, pendingStepUuid)) setPendingQuestionnaire(null);
     }, [messages, pendingStepUuid]);
 
-    const usageSummary = useMemo(
-        () => summarizeUsage(messages, isThinking || isResuming),
-        [messages, isThinking, isResuming]
-    );
-
     // --- Conversations ---
     const {
         conversations,
@@ -480,8 +477,10 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         deleteConversation,
         setStarred,
         renameConversation,
+        keepConversation,
         searchConversations,
     } = useConversations(gateway, storageApiUrl, { getLabels, getLanguage });
+    const currentConversationId = activeConversationId || gateway?.getConversationId?.() || null;
 
     const [staleClientCall, setStaleClientCall] = useState(false);
 
@@ -502,6 +501,21 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         if (sidebarOpenProp === undefined) setInternalSidebarOpen(next);
         onSidebarOpenChange?.(next);
     }, [isSidebarOpen, sidebarOpenProp, onSidebarOpenChange]);
+
+    // --- Sessions: what the ones this chat started are doing (since 6.0) ---
+    const { sessions, refreshSessions } = useSessions({
+        gateway,
+        conversationId: currentConversationId,
+        messages,
+        isOpen,
+        isBusy: isThinking || isResuming,
+    });
+    const [openedSession, setOpenedSession] = useState<OpenedSession | null>(null);
+
+    const usageSummary = useMemo(
+        () => summarizeUsage(messages, isThinking || isResuming, sessions),
+        [messages, isThinking, isResuming, sessions]
+    );
 
     // --- Credit usage: the user's own allowance, read when the dialog opens ---
     const [isCreditUsageOpen, setCreditUsageOpen] = useState(false);
@@ -661,6 +675,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     const sendMessage = useCallback(
         async (text: string, attachedFiles?: AttachedFile[], options?: SendMessageOptions) => {
             const startsThread = !(activeConversationId || gateway?.getConversationId?.());
+            // Writing in a hidden session puts it among the user's chats.
+            setOpenedSession(session => (session?.hidden ? { ...session, hidden: false } : session));
             await sendStreamMessage(text, attachedFiles, options);
             refreshListAfterTurn(startsThread);
         },
@@ -753,6 +769,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             comparedRef.current = { id, updatedAt: detail.updated_at };
             setPendingQuestionnaire(null);
             setStaleClientCall(false);
+            setOpenedSession(detail.started_by || detail.hidden
+                ? { startedBy: detail.started_by ?? null, hidden: Boolean(detail.hidden) }
+                : null);
             loadConversation(messages, collectPendingApprovals(detail.jobs));
             await applyLoadedConversation(id, detail);
         },
@@ -805,6 +824,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         reset();
         setPendingQuestionnaire(null);
         setStaleClientCall(false);
+        setOpenedSession(null);
         // The files panel lists the open conversation's files, and a new chat
         // has none: left open it would show the empty state of a thread that
         // does not exist yet.
@@ -834,8 +854,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             if (!ok && gateway?.getConversationId?.() === restored) handleNewChat();
         });
     }, [gateway, activeConversationId, handleSelectConversation, handleNewChat]);
-
-    const currentConversationId = activeConversationId || gateway?.getConversationId?.() || null;
 
     const copyConversationId = useCallback(() => {
         if (currentConversationId && navigator.clipboard) {
@@ -894,6 +912,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         usageSummary,
         pendingQuestions: pendingQuestionnaire?.questions ?? null,
         staleClientCall,
+
+        sessions,
+        openedSession,
 
         activeConversationId: currentConversationId,
         conversations,
@@ -1035,6 +1056,25 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         confirmApproval,
         rejectApproval,
         submitQuestionnaire,
+
+        stopSession: async (jobUuid) => {
+            if (!gateway?.cancelJob) throw new Error('This client cannot stop a session.');
+            await gateway.cancelJob(jobUuid);
+            await refreshSessions();
+        },
+        keepSession: async (conversationId) => {
+            await keepConversation(conversationId);
+            if (conversationId === currentConversationId) {
+                setOpenedSession(session => session && { ...session, hidden: false });
+            }
+            events.emit('conversation.kept', { conversationId });
+            await refreshSessions();
+        },
+        decideSessionApproval: async (jobUuid, approvalUuid, approved) => {
+            if (!gateway?.submitApproval) throw new Error('This client cannot answer an approval.');
+            await gateway.submitApproval(approvalUuid, approved ? 'approved' : 'denied', undefined, jobUuid);
+            await refreshSessions();
+        },
 
         // A new chat, a conversation picked or a prompt put in the composer
         // is a chat the user wants to see: the Artifacts view, which stands
@@ -1195,6 +1235,10 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         confirmApproval: approvalUuid => latest.current.confirmApproval(approvalUuid),
         rejectApproval: approvalUuid => latest.current.rejectApproval(approvalUuid),
         submitQuestionnaire: formatted => latest.current.submitQuestionnaire(formatted),
+        stopSession: jobUuid => latest.current.stopSession(jobUuid),
+        keepSession: conversationId => latest.current.keepSession(conversationId),
+        decideSessionApproval: (jobUuid, approvalUuid, approved) =>
+            latest.current.decideSessionApproval(jobUuid, approvalUuid, approved),
         newChat: () => latest.current.newChat(),
         selectConversation: id => latest.current.selectConversation(id),
         deleteConversation: id => latest.current.deleteConversation(id),

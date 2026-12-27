@@ -1,4 +1,5 @@
 import {
+    ChatSession,
     ConversationDetail,
     ConversationListFilters,
     ConversationListResponse,
@@ -130,6 +131,21 @@ export class ConversationClient {
 
     async deleteConversation(id: string): Promise<void> {
         await this._request<unknown>(`/v1/user/conversations/${id}`, { method: 'DELETE' });
+    }
+
+    /** What the sessions this conversation started are doing, one entry for each call that wrote to one. */
+    async getSessions(id: string): Promise<ChatSession[]> {
+        const data = await this._request<{ sessions: ChatSession[] }>(`/v1/user/conversations/${id}/sessions`);
+        return data.sessions;
+    }
+
+    /** Put a hidden session among the user's chats; resolves to its summary. */
+    async keepConversation(id: string): Promise<ConversationSummary> {
+        const data = await this._request<{ conversation: ConversationSummary }>(
+            `/v1/user/conversations/${id}`,
+            { method: 'PATCH', body: { hidden: false } }
+        );
+        return data.conversation;
     }
 
     // --- Standing context (ADR-021): what every conversation of the user is told ---

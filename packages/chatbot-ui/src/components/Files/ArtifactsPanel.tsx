@@ -304,7 +304,7 @@ const ArtifactsView: React.FC = () => {
             if (!current || current.saved) return current;
             const block = current.block;
             const savedBlock = block && stored.is_artifact && change.blockKey === block.block_key
-                && [block.turn_job_uuid, block.job_uuid].includes(change.jobUuid ?? stored.job_uuid);
+                && block.job_uuid === (change.jobUuid ?? stored.job_uuid);
             const savedFile = current.file && change.savedFromUuid === current.file.attachment_uuid;
             if (!savedBlock && !savedFile) return current;
             const next = savedEntryOf(stored, current);
@@ -931,7 +931,7 @@ type BlockLoad =
 
 /**
  * A block nobody saved, **drawn live** in the column by the host's renderer —
- * expanded, not streaming, against its turn (`turn_job_uuid`) and its
+ * expanded, not streaming, against its turn (`job_uuid`) and its
  * conversation — from the body the platform indexed (`getBlock`). Its own
  * Save saves it; the view then marks it Saved. A language this page has no
  * renderer for shows its source instead.
@@ -1003,8 +1003,7 @@ const BlockDetail: React.FC<{
                 language={load.block.language}
                 source={load.block.source}
                 renderer={renderer}
-                // Saved against the turn, whichever job of it drew the block.
-                jobUuid={load.block.turn_job_uuid}
+                jobUuid={load.block.job_uuid}
                 conversationId={load.block.conversation_uuid}
             />
         );

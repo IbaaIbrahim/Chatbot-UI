@@ -64,15 +64,10 @@ describe('findPendingClientToolCalls — host requests are never pending client 
         expect(hasPendingClientToolCall(jobs)).toBe(false);
     });
 
-    it('ignores a running client step under the reserved slug, even in a sub-agent', () => {
-        const child = job(
-            [step({ tool_slug: HOST_REQUEST_SLUG, dispatch_mode: 'client', status: 'running', tool_input: { op: 'all_definitions' } })],
-            { uuid: 'child-1', triggered_by_job_uuid: 'job-1' },
-        );
-        const jobs = [job(
-            [step({ tool_slug: HOST_REQUEST_SLUG, dispatch_mode: 'client', status: 'running', tool_input: { op: 'catalogue' } })],
-            { sub_agent_jobs: [child] } as Partial<ConversationJob>,
-        )];
+    it('ignores a running client step under the reserved slug', () => {
+        const jobs = [job([
+            step({ tool_slug: HOST_REQUEST_SLUG, dispatch_mode: 'client', status: 'running', tool_input: { op: 'catalogue' } }),
+        ])];
 
         expect(findPendingClientToolCalls(jobs)).toEqual([]);
     });

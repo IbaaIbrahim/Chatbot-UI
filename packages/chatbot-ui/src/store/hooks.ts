@@ -3,6 +3,7 @@ import { useSyncExternalStoreWithSelector } from 'use-sync-external-store/shim/w
 import { DEFAULT_CHATBOT_CONFIG } from '../common/chatbotConfig';
 import type { ChatbotConfig, ResolvedChatbotConfig, ResolvedMarkdownConfig } from '../common/chatbotConfig';
 import type { StorageClient } from '../api/StorageClient';
+import type { ChatSession } from '../api/types';
 import type { ChatIcons } from '../common/icons';
 import type { ChatLabels } from '../common/labels';
 import { createChatFormat, formattingLocale, type ChatFormat } from '../common/i18n';
@@ -206,11 +207,17 @@ function useOptionalSlice<Selected>(selector: (snapshot: Partial<ChatSnapshot>) 
 }
 
 const selectActiveConversationId = (snapshot: Partial<ChatSnapshot>) => snapshot.activeConversationId ?? null;
+const selectSessions = (snapshot: Partial<ChatSnapshot>) => snapshot.sessions;
 const selectStorageClient = (snapshot: Partial<ChatSnapshot>) => snapshot.storageClient ?? null;
 
 /** The open conversation's id, or `null` — also outside a provider. */
 export function useActiveConversationId(): string | null {
     return useOptionalSlice(selectActiveConversationId);
+}
+
+/** What the session a call wrote to is doing, by the call's step; `null` before it is known, and outside a provider. */
+export function useSession(stepUuid: string): ChatSession | null {
+    return useOptionalSlice(selectSessions)?.find(session => session.step_uuid === stepUuid) ?? null;
 }
 
 /**

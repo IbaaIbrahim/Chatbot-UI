@@ -47,10 +47,9 @@ describe('findTurnToFollow', () => {
         const longAgo = minutesAgo(TURN_SILENCE_LIMIT_MS / 60_000 + 1);
         const silent = { created_at: longAgo, updated_at: longAgo };
         expect(findTurnToFollow([job('abandoned', silent)], NOW)).toBeNull();
-        // The same row with a step from a minute ago, its own or a sub-agent's.
+        // The same row with a step from a minute ago.
         expect(findTurnToFollow([job('alive', { ...silent, steps: [step(minutesAgo(1))] })], NOW)).not.toBeNull();
-        const child = job('child', { ...silent, steps: [step(longAgo, minutesAgo(1))] });
-        expect(findTurnToFollow([job('alive', { ...silent, sub_agent_jobs: [child] })], NOW)).not.toBeNull();
+        expect(findTurnToFollow([job('alive', { ...silent, steps: [step(longAgo, minutesAgo(1))] })], NOW)).not.toBeNull();
     });
 
     it('is a turn waiting on the user however long that takes', () => {
@@ -58,6 +57,16 @@ describe('findTurnToFollow', () => {
         const pending_approvals = [{ approval_uuid: 'a', tool_slug: 't', tool_input: {}, dispatch_mode: 'kafka' }];
         const waiting = job('waiting', { created_at: longAgo, updated_at: longAgo, pending_approvals });
         expect(findTurnToFollow([waiting], NOW)?.jobUuid).toBe('waiting');
+    });
+
+    it('is a turn waiting on a session it started, for as long as that works', () => {
+        const longAgo = minutesAgo(60 * 48);
+        const waits = { ...step(longAgo), status: 'waiting', waiting_for: 'session', dispatch_mode: 'session' };
+        const turn = job('starter', { created_at: longAgo, updated_at: longAgo, steps: [waits] });
+        expect(findTurnToFollow([turn], NOW)?.jobUuid).toBe('starter');
+        // The answer arrived, and then nothing: the run is lost.
+        const answered = job('starter', { ...turn, steps: [{ ...waits, status: 'completed' }] });
+        expect(findTurnToFollow([answered], NOW)).toBeNull();
     });
 
     it('is a turn waiting on a questionnaire however long that takes, and names it', () => {
@@ -76,9 +85,6 @@ describe('findTurnToFollow', () => {
         const questionnaire = { stepUuid: 's', toolSlug: 'ask_user_questions', toolInput: { questions: [] } };
         expect(findTurnToFollow([job('asks', { ...silent, steps: [asked()] })], NOW)?.questionnaires)
             .toEqual([{ jobUuid: 'asks', ...questionnaire }]);
-        const child = job('child', { ...silent, steps: [asked()] });
-        expect(findTurnToFollow([job('parent', { ...silent, sub_agent_jobs: [child] })], NOW)?.questionnaires)
-            .toEqual([{ jobUuid: 'child', ...questionnaire }]);
 
         // Nobody here can answer a tool of the host's, a call recorded as
         // `running` had an hour, and a turn that is over asks nothing.
@@ -90,21 +96,11 @@ describe('findTurnToFollow', () => {
             expect(findTurnToFollow([job('silent', { ...silent, ...turn })], NOW)).toBeNull();
         }
     });
-
-    it('is the child that took the turn over, never one that was only delegated to', () => {
-        const parent = job('parent', { status: 'completed' });
-        const heir = job('heir', { triggered_by_job_uuid: 'parent', handoff: true });
-        expect(findTurnToFollow([parent, heir], NOW)?.jobUuid).toBe('heir');
-        // Listed at top level because its parent's step is not stored yet.
-        const delegated = job('delegated', { triggered_by_job_uuid: 'root' });
-        expect(findTurnToFollow([job('root'), delegated], NOW)?.jobUuid).toBe('root');
-    });
 });
 
 describe('isFirstTurn', () => {
-    it("counts the user's messages, not the agents they started", () => {
-        const child = job('child', { triggered_by_job_uuid: 'one', handoff: true });
-        expect(isFirstTurn([job('one'), child])).toBe(true);
+    it('is one turn, however it began', () => {
+        expect(isFirstTurn([job('one')])).toBe(true);
         expect(isFirstTurn([job('one'), job('two')])).toBe(false);
         expect(isFirstTurn([])).toBe(false);
     });

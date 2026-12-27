@@ -2,7 +2,9 @@ import type { StreamChatClient } from '../api/StreamClient';
 import type { GatewayStreamClient } from '../api/GatewayStreamClient';
 import type {
     AttachedFile,
+    ChatSession,
     ConversationFile,
+    ConversationLink,
     ConversationSummary,
     SaveFileOptions,
     SendMessageOptions,
@@ -122,6 +124,12 @@ export interface ChatSnapshot {
     /** The open turn waits on a client tool this page can no longer answer. */
     staleClientCall: boolean;
 
+    // --- Sessions (since 6.0, platform ADR-026) ---
+    /** What the sessions the open conversation started are doing, one for each call: what its cards show. */
+    sessions: ChatSession[];
+    /** The open conversation is one another started; `null` for a chat of the user's own. */
+    openedSession: OpenedSession | null;
+
     // --- Conversations ---
     activeConversationId: string | null;
     /** Recent conversations — the unstarred ones when starring is supported. */
@@ -165,6 +173,13 @@ export interface ChatSnapshot {
     mcpServersStatus: McpServersStatus;
     /** The adapter has `onManage`, so the list offers "Manage connections". */
     canManageMcpServers: boolean;
+}
+
+/** The session on screen: which chat started it, and whether the chat list leaves it out. */
+export interface OpenedSession {
+    /** `null` when that chat is gone. */
+    startedBy: ConversationLink | null;
+    hidden: boolean;
 }
 
 /**
@@ -291,6 +306,13 @@ export interface ChatActions {
     rejectApproval: (approvalUuid: string) => void;
     submitQuestionnaire: (formattedAnswers: string) => void;
 
+    /** Stops the turn a session is on, by its `ChatSession.job_uuid`; rejects when the server refuses. Since 6.0. */
+    stopSession: (jobUuid: string) => Promise<void>;
+    /** Puts a hidden session among the user's chats; rejects when the server refuses. Since 6.0. */
+    keepSession: (conversationId: string) => Promise<void>;
+    /** Answers what a session waits for (`ChatSession.waiting`), on that entry's own job. Since 6.0. */
+    decideSessionApproval: (jobUuid: string, approvalUuid: string, approved: boolean) => Promise<void>;
+
     newChat: () => void;
     selectConversation: (conversationId: string) => Promise<boolean>;
     /** Rejects when the server refuses; the row is removed only once it accepted. */
@@ -341,6 +363,8 @@ export interface ChatEventMap {
     'conversation.starred': { conversationId: string; starred: boolean };
     'conversation.renamed': { conversationId: string; title: string };
     'conversation.deleted': { conversationId: string };
+    /** A hidden session was put in the chat list. Since 6.0. */
+    'conversation.kept': { conversationId: string };
     /** A file was saved to, or an artifact deleted from, a conversation through the chat. */
     'chat.files.changed': FilesChangedPayload;
 }

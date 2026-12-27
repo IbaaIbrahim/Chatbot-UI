@@ -19,13 +19,14 @@ import { isJobOver, openQuestionnairesOf, type PendingClientToolCall } from './p
  *
  * The platform's own horizon and a little more: it gives a suspended run an
  * hour (`run_suspended_deadline_s`) and looks for the lost ones every minute, so
- * a turn silent for longer is one the platform will not end either.
+ * a turn silent for longer is one the platform will not end either — unless what it
+ * waits for has no deadline (`TurnState.waitsWithoutDeadline`).
  */
 export const TURN_SILENCE_LIMIT_MS = 65 * 60 * 1000;
 
 /** A turn another tab started, as this one needs it to follow along. */
 export interface FollowedTurn {
-    /** The job that is answering the user; a handoff child when one took over. */
+    /** The job that is answering the user. */
     jobUuid: string;
     /** The job row's `created_at`: nothing of the turn was published before it. */
     startedAt: string;
@@ -42,11 +43,11 @@ export interface FollowedTurn {
 export interface TurnState {
     isOver: boolean;
     /**
-     * The run waits on the user, to decide on a call or to answer a
-     * questionnaire, however long that takes. Waiting on another client tool
-     * does not count: no user of this page can end that.
+     * The run waits for something that may take as long as it takes: the user, to
+     * decide on a call or answer a questionnaire, or a session it started. Waiting
+     * on another client tool does not count: no user of this page can end that.
      */
-    awaitsDecision: boolean;
+    waitsWithoutDeadline: boolean;
     lastActivityAt: number;
 }
 
@@ -55,26 +56,25 @@ const epochMs = (stamp: string | null | undefined): number => {
     return Number.isNaN(parsed) ? 0 : parsed;
 };
 
-/** The newest stamp on the job, its steps and every sub-agent under it. */
+/** The newest stamp on the job and its steps. */
 function lastActivityOf(job: ConversationJob): number {
     return Math.max(
         epochMs(job.created_at),
         epochMs(job.updated_at),
         ...job.steps.flatMap(step => [epochMs(step.started_at), epochMs(step.completed_at)]),
-        ...(job.sub_agent_jobs ?? []).map(lastActivityOf),
     );
 }
 
-function awaitsDecision(job: ConversationJob): boolean {
+function waitsWithoutDeadline(job: ConversationJob): boolean {
     return (job.pending_approvals ?? []).length > 0
         || openQuestionnairesOf(job).length > 0
-        || (job.sub_agent_jobs ?? []).some(awaitsDecision);
+        || job.steps.some(step => step.status === 'waiting' && step.waiting_for === 'session');
 }
 
 function stateOf(job: ConversationJob): TurnState {
     return {
         isOver: isJobOver(job),
-        awaitsDecision: awaitsDecision(job),
+        waitsWithoutDeadline: waitsWithoutDeadline(job),
         lastActivityAt: lastActivityOf(job),
     };
 }
@@ -85,20 +85,17 @@ export function turnStateOf(jobs: ConversationJob[], jobUuid: string): TurnState
     return job ? stateOf(job) : null;
 }
 
-/** Whether the user has sent this conversation one message so far: its first turn is what names it. */
+/** Whether this conversation has had one turn so far: its first is what names it. */
 export function isFirstTurn(jobs: ConversationJob[]): boolean {
-    return jobs.filter(job => !job.triggered_by_job_uuid).length === 1;
+    return jobs.length === 1;
 }
 
 /**
  * The conversation's last turn, the only one still worth waiting on: an earlier
- * one that never ended was abandoned, and the user has moved on from it. A
- * delegated sub-agent the server lists at top level (its parent's step is not
- * stored yet) is no turn; its parent is.
+ * one that never ended was abandoned, and the user has moved on from it.
  */
 export function lastTurnOf(jobs: ConversationJob[]): ConversationJob | null {
-    const turns = jobs.filter(job => !job.triggered_by_job_uuid || job.handoff);
-    return turns[turns.length - 1] ?? null;
+    return jobs[jobs.length - 1] ?? null;
 }
 
 /** The turn to follow in a conversation this tab has just opened, or `null`. */
@@ -107,7 +104,7 @@ export function findTurnToFollow(jobs: ConversationJob[], now: number): Followed
     if (!last) return null;
     const state = stateOf(last);
     if (state.isOver) return null;
-    if (!state.awaitsDecision && now - state.lastActivityAt > TURN_SILENCE_LIMIT_MS) return null;
+    if (!state.waitsWithoutDeadline && now - state.lastActivityAt > TURN_SILENCE_LIMIT_MS) return null;
     return {
         jobUuid: last.uuid,
         startedAt: last.created_at,

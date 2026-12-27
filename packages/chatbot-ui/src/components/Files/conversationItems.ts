@@ -1,6 +1,6 @@
 import type { ArtifactKind, BlockRecord, ConversationFile } from '../../api/types';
 import { extractBlockTitle, scanBlocks } from '../../common/markdownBlocks';
-import type { MessageProps, MessageStep } from '../MessageBubble/MessageBubble';
+import type { MessageProps } from '../MessageBubble/MessageBubble';
 
 /**
  * What the conversation files panel lists (2026-10-14): everything of the
@@ -18,7 +18,7 @@ import type { MessageProps, MessageStep } from '../MessageBubble/MessageBubble';
  *   conversations the platform never indexed show at once.
  *
  * One block is one entry per `(turn job, blockKey)` — the same chart drawn
- * twice in a turn, or by the turn's agent and a sub-agent, is one visual.
+ * twice in a turn is one visual.
  * A saved block's artifact is folded into the block's row (it is that block,
  * kept), and a generated file's saved copy into the file's row.
  */
@@ -31,7 +31,7 @@ const VISUAL_KINDS: readonly ArtifactKind[] = BLOCK_KINDS;
 
 /** A block found in a message of the transcript. */
 export interface TranscriptBlock {
-    /** The message's job: the turn's (a sub-agent's text is drawn under its turn's job). `null` before the stream names it. */
+    /** The message's job. `null` before the stream names it. */
     turnJobUuid: string | null;
     messageId: string;
     language: string;
@@ -73,20 +73,9 @@ export type ConversationItem =
     | { type: 'file'; id: string; file: ConversationFile; visual: boolean }
     | { type: 'block'; id: string; block: ConversationBlock; visual: true };
 
-/** The text parts of a message the transcript draws as markdown, sub-agents' included. */
+/** The text parts of a message the transcript draws as markdown. */
 function textsOf(message: MessageProps): string[] {
-    if (!message.steps || message.steps.length === 0) return message.content ? [message.content] : [];
-    const texts: string[] = [];
-    const walk = (steps: MessageStep[]) => {
-        for (const step of steps) {
-            if (step.type === 'text' && step.content) texts.push(step.content);
-            if (step.type === 'sub-agent') {
-                if (step.subSteps) walk(step.subSteps);
-                if (step.content) texts.push(step.content);
-            }
-        }
-    };
-    walk(message.steps);
+    const texts = (message.steps ?? []).flatMap(step => (step.type === 'text' && step.content ? [step.content] : []));
     return texts.length > 0 ? texts : message.content ? [message.content] : [];
 }
 
@@ -189,28 +178,15 @@ export function mergeConversation(
     serverBlocks: readonly BlockRecord[],
     transcriptBlocks: readonly TranscriptBlock[],
 ): ConversationItem[] {
-    type Gathered = ConversationBlock & { jobs: Set<string>; artifactUuids: Set<string>; messageIndex: number };
+    type Gathered = ConversationBlock & { artifactUuids: Set<string>; messageIndex: number };
     const blocks = new Map<string, Gathered>();
 
-    // A job the platform names as part of another turn (a sub-agent's, a
-    // handoff child's): a transcript block keyed by it belongs to that turn.
-    // The history keys a handoff child's answer by its turn's job since
-    // 2026-10-14 (`jobsToMessageProps`); this covers a history that does not
-    // name the child's parent, so one visual is still one row.
-    const turnOfJob = new Map<string, string>();
-    for (const record of serverBlocks) {
-        if (record.job_uuid && record.turn_job_uuid && record.job_uuid !== record.turn_job_uuid) {
-            turnOfJob.set(record.job_uuid, record.turn_job_uuid);
-        }
-    }
-
     for (const found of transcriptBlocks) {
-        const turnJobUuid = found.turnJobUuid ? turnOfJob.get(found.turnJobUuid) ?? found.turnJobUuid : null;
-        const id = blockIdOf(turnJobUuid, found.blockKey, found.messageId);
+        const id = blockIdOf(found.turnJobUuid, found.blockKey, found.messageId);
         if (blocks.has(id)) continue;
         blocks.set(id, {
             id,
-            turnJobUuid,
+            turnJobUuid: found.turnJobUuid,
             blockKey: found.blockKey,
             language: found.language,
             kind: kindOfLanguage(found.language),
@@ -223,14 +199,13 @@ export function mergeConversation(
             saved: false,
             artifact: null,
             createdAt: found.createdAt,
-            jobs: new Set([turnJobUuid, found.turnJobUuid].filter((job): job is string => Boolean(job))),
             artifactUuids: new Set(),
             messageIndex: found.messageIndex,
         });
     }
 
     for (const record of serverBlocks) {
-        const id = blockIdOf(record.turn_job_uuid, record.block_key);
+        const id = blockIdOf(record.job_uuid, record.block_key);
         const known = blocks.get(id);
         if (known) {
             known.serverUuid = known.serverUuid ?? record.uuid;
@@ -238,13 +213,12 @@ export function mergeConversation(
             known.kind = record.kind ?? known.kind;
             known.saved = known.saved || record.saved;
             if (record.created_at) known.createdAt = record.created_at;
-            known.jobs.add(record.job_uuid);
             record.artifact_uuids.forEach(uuid => known.artifactUuids.add(uuid));
             continue;
         }
         blocks.set(id, {
             id,
-            turnJobUuid: record.turn_job_uuid,
+            turnJobUuid: record.job_uuid,
             blockKey: record.block_key,
             language: record.language,
             kind: record.kind ?? kindOfLanguage(record.language),
@@ -257,14 +231,13 @@ export function mergeConversation(
             saved: record.saved,
             artifact: null,
             createdAt: record.created_at,
-            jobs: new Set([record.turn_job_uuid, record.job_uuid]),
             artifactUuids: new Set(record.artifact_uuids),
             messageIndex: -1,
         });
     }
 
     // A saved block's artifact: the block's row, kept. Matched by the uuids
-    // the platform lists for the block, else by its key on a job of its turn.
+    // the platform lists for the block, else by its key on its turn.
     const folded = new Set<string>();
     const byKey = new Map<string, Gathered[]>();
     blocks.forEach(block => {
@@ -275,7 +248,7 @@ export function mergeConversation(
     for (const file of files) {
         if (!file.is_artifact || !file.block_key) continue;
         const owner = (byKey.get(file.block_key) ?? []).find(block =>
-            block.artifactUuids.has(file.attachment_uuid) || block.jobs.has(file.job_uuid)
+            block.artifactUuids.has(file.attachment_uuid) || block.turnJobUuid === file.job_uuid
         );
         if (!owner) continue;
         owner.saved = true;
@@ -305,7 +278,7 @@ export function mergeConversation(
             order: items.length,
         });
     });
-    blocks.forEach(({ jobs: _jobs, artifactUuids: _uuids, messageIndex, ...block }) => {
+    blocks.forEach(({ artifactUuids: _uuids, messageIndex, ...block }) => {
         items.push({
             item: { type: 'block', id: `block:${block.id}`, block, visual: true },
             time: timeOf(block.createdAt),

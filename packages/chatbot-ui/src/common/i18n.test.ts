@@ -162,8 +162,8 @@ describe('plural labels', () => {
         expect(PLURAL_LABEL_KEYS).toEqual(expect.arrayContaining([
             'credits', 'steps', 'turns', 'creditsLeft', 'filesItems', 'filesSavedCount', 'uploadingFiles',
             'activityThoughts', 'activitySearches', 'activitySkillLoads', 'activityToolLoads', 'activityFileReads',
-            'activityRanToolTimes', 'activityRanTools', 'activityUsedAgents', 'activityFailed',
-            'metaRefused', 'usageSubAgents', 'previewTruncated',
+            'activityRanToolTimes', 'activityRanTools', 'activityFailed', 'sessionToolCalls',
+            'metaRefused', 'usageSessions', 'previewTruncated',
         ]));
         PLURAL_LABEL_KEYS.forEach(key => expect((DEFAULT_LABELS[key] as PluralLabel).other).toBeTruthy());
     });
@@ -192,14 +192,10 @@ describe('the 4.1 names of the counting labels', () => {
             activityRanOne: 'lief {name}',
             activityRanRepeated: 'lief {name} {count}-mal',
             activityRanOther: '{count} Werkzeuge',
-            activityAgentOne: 'nutzte {name}',
-            activityAgentOther: '{count} Agenten',
         });
         expect(labels.activityRanTool).toBe('lief {name}');
         expect(labels.activityRanToolTimes).toEqual({ other: 'lief {name} {count}-mal' });
         expect(labels.activityRanTools).toEqual({ other: '{count} Werkzeuge' });
-        expect(labels.activityUsedAgent).toBe('nutzte {name}');
-        expect(labels.activityUsedAgents).toEqual({ other: '{count} Agenten' });
     });
 
     it('lose to the new name given beside them', () => {
@@ -264,7 +260,7 @@ describe('the 4.1 names of the counting labels', () => {
         const call = (id: string, toolSlug: string): MessageStep => ({ id, type: 'tool-call', toolSlug, toolStatus: 'completed' });
         // What a 4.1 host built by hand: the old pairs, no new names.
         const { activityThoughts, activitySearches, activitySkillLoads, activityToolLoads, activityRanTool,
-            activityRanToolTimes, activityRanTools, activityUsedAgent, activityUsedAgents, activityFileReads, ...rest } = DEFAULT_LABELS;
+            activityRanToolTimes, activityRanTools, activityFileReads, ...rest } = DEFAULT_LABELS;
         const legacy = {
             ...rest,
             activityThoughtOne: 'thought once (4.1)',

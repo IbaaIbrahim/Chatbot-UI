@@ -113,8 +113,8 @@
 /* Turn-level action row.
  *
  * Where a tool action lands when its placement hoists it out of the step it
- * belongs to — typically because that step sits inside a collapsed sub-agent
- * block, where a control is present but unreachable. Sits below the turn's
+ * belongs to — typically because that step sits inside a collapsed section,
+ * where a control is present but unreachable. Sits below the turn's
  * steps, so it reads as "what you can do with this answer" rather than as part
  * of the transcript.
  */

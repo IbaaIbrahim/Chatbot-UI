@@ -22,12 +22,9 @@ export interface CallFilesItem {
     files: ConversationFile[];
 }
 
-/** The files these calls name, in order, with those of the sub-agents among them. */
+/** The files these calls name, in order. */
 export function callFilesOf(steps: readonly MessageStep[], downloadUrlFor: DownloadUrlFor): ConversationFile[] {
-    return steps.flatMap(step => [
-        ...(step.subSteps ? callFilesOf(step.subSteps, downloadUrlFor) : []),
-        ...(step.toolStatus === 'completed' ? filesInResult(step.toolResult, downloadUrlFor) : []),
-    ]);
+    return steps.flatMap(step => (step.toolStatus === 'completed' ? filesInResult(step.toolResult, downloadUrlFor) : []));
 }
 
 /**

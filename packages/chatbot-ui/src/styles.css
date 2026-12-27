@@ -503,13 +503,6 @@
   /* Cover full screen */
 }
 
-.cb-sub-agent-body .cb-message-content-wrapper {
-  max-width: 100%;
-}
-
-.cb-sub-agent-body .cb-message-content-wrapper .cb-message-bubble.assistant {
-  padding: var(--cb-space-3) var(--cb-space-4) 16px !important;
-}
 /* `ChatRoot`: the chat's type and colour for widgets placed in a host's own
    layout — no frame, no background, and none of `.cb-chat-container`'s
    fade-in, which hid a widget until something added `.cb-open` by hand. */
