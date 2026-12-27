@@ -222,6 +222,7 @@ or `useChatEvent('sidebar.opened', …)`. To *replace* the default, control
 | `onSwitchMode` | — | Enables the built-in "Switch view" entry (see [Views](#views-the-switch-view-entry)). |
 | `onShare` | — | Enables the header's share button. |
 | `conversationLink` | — | `(conversationId) => url`: the host's URL that opens a conversation. The menu then offers "Copy conversation link" instead of "Copy conversation ID". |
+| `refreshIntervalSeconds` | off | How often, in seconds and at least 2, to ask the Gateway what changed in another tab or device. See [What another tab changes later](#what-another-tab-changes-later). Since 5.2. |
 | `onEvent` | — | Every raw stream event, for hosts that need more than the hooks. |
 | `allowLocalNetworkAccess` | `false` | See [`LOCAL_NETWORK_ACCESS.md`](LOCAL_NETWORK_ACCESS.md). |
 
@@ -789,7 +790,7 @@ The keys, by area: header (`brandTitle`, `openSidebar`, `closeSidebar`, `newChat
 `mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`);
 messages
 (`assistantName`, `copy`, `copied`, `reply`, `edit`, `retry`, `continue`,
-`thinking`, `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
+`thinking`, `workingWords` (5.2), `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
 `toolRunning`, `toolFailed`, `toolRan`, `openResult`, `openPreview`,
 `toolArguments`, `toolResult`, `searchResultsHeading`, `previousVersion`,
 `nextVersion`, `confirm`, `cancel`, `executingTool`, `confirmedExecuting`,
@@ -851,10 +852,10 @@ name are put together (`actionOnItem` "Download: Q3 report",
 `downloadFileName`, `imageAlt`, `imageUnavailable`, `confirmAction`); messages and
 the viewer (`editSend`, `subAgentFailed`, `closeWithShortcut`, `previousPage`,
 `nextPage`, `blockFailedReason`); what the chat writes into a turn
-(`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `waitingForCapacity`,
-`waitingForCapacityIn`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
+(`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
 `checkInRecorded`, `approvalInApp`, `approvalOnServer`, `approvalInAppWith`,
-`approvalOnServerWith`, `errorGeneric`, `errorTryAgain`, `errorGatewayUnreachable`,
+`approvalOnServerWith`, `errorGeneric`, `creditsStopped`, `creditsStoppedProvider`,
+`turnNotFinished` (5.2), `errorTryAgain`, `errorGatewayUnreachable`,
 `errorRateLimited`, `errorServiceUnavailable`, `errorRequestRefused`,
 `errorStreamLost`, `errorStreamFailed`, `errorNoStream`, `errorNoStreamBody`,
 `errorHttpStatus`, `errorNoResponseBody`, `uploadFailedStatus`,
@@ -1592,6 +1593,31 @@ does not stop a second tab from *running* the tool.
   plain HTTP) both tabs run the tools, as before 5.2.
 - A tab reading its own turn ignores a call from a turn another tab sent in the same
   conversation.
+- Opening a conversation never runs a host tool from the history. A last turn that
+  waits on one and is not followed (below) shows `labels.staleClientCall`.
+
+### A call still waiting in the history
+
+The platform stores a call that waits on somebody as a step with the status
+`waiting`, and `waiting_for` says on what (since 2026-12-10). A reloaded
+conversation draws it as it stood live:
+
+| The history has | The transcript shows |
+| --- | --- |
+| A `waiting` call, whatever it waits for | Its row, in progress. *In 5.1 and earlier it was drawn as failed.* |
+| A call held for an approval: a `waiting` step and a `pending_approvals` entry, joined by `waiting_ref` | The approval card once, where the step stands, in a sub-agent's block too. |
+| A check-in, which has no step | Its card, after the steps. |
+| A `waiting` call of a turn that is over | Its row, failed: nothing will answer it any more. |
+| An unanswered questionnaire of the last turn | Its row, and the form, for as long as it waits. |
+
+The questionnaire needs no stream: the questions are in the step's `tool_input` and
+the answer goes to the step's own uuid. So it can be answered after the stream was
+deleted, a day after its last event. The turn then goes on below the steps read from
+the history. An earlier turn's questionnaire is not asked, as the user has moved on.
+
+`findPendingClientToolCalls(jobs)` lists every client tool call of the history that
+waits for its answer. Do not run them from it: the tab that sent the message may be
+running them now.
 
 ### What ends the indicator
 
@@ -1608,18 +1634,67 @@ never believed alone. One of these always ends it:
    `staleTurnNotice` and frees the composer. A turn already silent for that long when
    the conversation opens is not followed at all.
 
-A turn that waits on the user, with an approval or a questionnaire on screen, waits
-for as long as they take.
+A turn that waits on the user, for an approval or a questionnaire's answers, waits
+for as long as they take, and is followed however long ago it stopped.
 
 ### Limits
 
 - A turn is followed when the conversation is opened. One sent from another tab later
-  shows once the conversation is opened again.
+  shows within `refreshIntervalSeconds` (below), and without it once the conversation is
+  opened again.
 - If the tab that sent the message is closed, a client tool call waits; no other tab
   runs it. A reload of that tab picks it up while its stream token is valid (30
   minutes from sending). After that the tab follows like any other.
 - The platform keeps a conversation's last 10,000 events, for a day. The beginning of
   a longer turn is missing until the conversation is opened again after it ends.
+
+### What another tab changes later
+
+`refreshIntervalSeconds` (since 5.2) is for a chat left open while another tab or device
+uses it:
+
+```tsx
+<ChatbotProvider client={client} refreshIntervalSeconds={5}>
+```
+
+Every so many seconds the provider reads the newest page of the conversation list, one
+request. New conversations, new titles and what was deleted or starred elsewhere show at
+once, and the pages already loaded below stay. When the list says the open conversation
+moved, it is read too, and a message this page has not shown is drawn and its answer
+followed, as when the conversation is opened.
+
+- Nothing is asked while the chat is closed, the tab is hidden or a turn is live on this
+  page. A tab that is shown again asks at once.
+- The next wait starts when a read has come back. A read that fails is left at that.
+- A message sent elsewhere shows up to that many seconds late.
+
+### Later: one stream kept open
+
+*Not built (2026-12-26).* The interval is what the chat does for now. What should replace
+it is a stream that stays open on the open conversation, so that the platform says when
+something happens and no tab asks:
+
+1. **The subscription.** A tab opens one stream for the conversation it shows and keeps it
+   between turns. The platform's streams are already the conversation's, not the turn's;
+   what ends a connection today is Stream Edge, at the turn's last event. It needs a
+   credential for the conversation instead of a job, from the Gateway, and a read that goes
+   on after `end`.
+2. **The announcement.** When a job is created the Gateway publishes an event with the
+   job's id and the user's message to that stream. Every other tab draws the message and
+   then the answer, from the one connection. The tab that sent it knows its own job.
+3. **Coming back.** A tab that lost the connection, or was hidden and let it go, continues
+   from its last event id, and reads the history when the platform no longer has that event.
+4. **The list.** New conversations and titles are the user's, not one conversation's, so
+   they need a stream of their own. Until then the interval can stay for the list alone.
+
+Two things to settle: a browser opens six connections to a site over HTTP/1.1 (about a
+hundred over HTTP/2), so a hidden tab must give its own up; and each open tab holds one
+connection on Stream Edge.
+
+claude.ai seems to work this way. Anthropic documents nothing of it, but the authors of a
+browser extension who read its traffic report a stream opened before the message is sent
+and kept for the next one ([ecologits-extension 67](https://github.com/Adr1enR1chard/ecologits-extension/pull/67),
+2026-12-18). That it is also what keeps its tabs in step is our reading, not theirs.
 
 ## What the Gateway must serve
 
@@ -1632,8 +1707,8 @@ token:
 | `POST jobs/{id}/cancel` | Stop. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
-| `GET conversations?limit&offset&q&starred` | Recents, Starred and search. Items carry `starred_at` on a Gateway that supports starring. |
-| `GET conversations/{id}` | Opening a conversation; asking whether a followed turn that has gone quiet is over. |
+| `GET conversations?limit&offset&q&starred` | Recents, Starred and search; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
+| `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
@@ -1791,6 +1866,29 @@ ADR-019), so the agent knows from its first step what not to offer.
   `resolveHostContext()` returns what the next job would carry (after the provider
   runs and `null`/`undefined` facts are dropped) — handy in a test. Types:
   `HostContext`, `HostContextValue`, `HostContextProvider`.
+
+## The working indicator
+
+A moving mark with a phrase beside it stands under the transcript **for as long as a turn
+runs** (since 5.2): before the first word, between two pieces of the answer, during a tool
+call, and while the run waits for its turn on the platform. It is away only while the turn
+waits for the user, for an approval, a check-in or a questionnaire's answers. *Until 5.2 it
+left with the answer's first word, and a run that waited said why ("Waiting for
+capacity…"), which a user can do nothing about.*
+
+The phrases are one label, `workingWords`, with a `|` between them. One shows at a time,
+another every four seconds in no order:
+
+```ts
+translations: { de: { workingWords: 'Arbeitet…|Überlegt…|Setzt alles zusammen…' } }
+```
+
+- Write only phrases that are true whatever the run is doing: "Working…", not
+  "Searching…" or "Almost done…".
+- One phrase alone is always the one shown; `'|'` leaves the mark without words.
+- A screen reader hears the `thinking` label once, not each phrase.
+- `WorkingIndicator` draws it in a layout of your own; `ThinkingIndicator` is the mark,
+  with a `text` of yours or none. `--cb-thinking-indicator-color` colours it.
 
 ## The activity section
 
@@ -2332,18 +2430,36 @@ before it, `yarn install` in the host fails to resolve the version.
 **Not published yet** (2026-12-26): npm has 5.1.0, and so does `package.json`
 until the release.
 
-Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
+Nothing a 5.1 host does has to change, unless it registers a tool named `read_file`.
 
 - **Added:** the `read_file` row, "Read file · report.pdf pages 2–4", for a run
   that opens a file of the conversation again (platform ADR-025 §6; see
   [Meta-tool steps](#meta-tool-steps)), and its count in the activity line ("read a
   file"). 5.1 drew it as any other tool call.
+- **Added:** `refreshIntervalSeconds`, off unless given: a chat left open shows what
+  another tab or device sends. See [What another tab changes
+  later](#what-another-tab-changes-later).
+- **Added:** a turn stopped because its credits ran out says so, with *Continue*, which
+  stays disabled until there are credits (asked about again every 30 seconds while the
+  chat is in view). A failed or given-up turn read back from the history now says it did
+  not finish, and the thread's last one can be continued; before, it looked like a turn
+  that had simply said no more. Needs a platform of 2026-12-26 or later for the reason.
+  `MessageStep.awaitsCredits` and `MessageProps.isOutOfCredits` carry it for a layout of
+  your own.
+- **Changed:** the moving mark stays for as long as the turn runs, with a phrase beside it
+  that changes every few seconds. See [The working indicator](#the-working-indicator).
+  Nothing says *Waiting for capacity…* any more: `waitingForCapacity` and
+  `waitingForCapacityIn` are deprecated, still accepted and shown nowhere, and the chat
+  adds no `notice` step of its own. Translate `workingWords`; without it the phrases are
+  English.
 - **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
   a job whose `client_tools` use it. An app's tool of that name is left out with a
   warning: give it another.
 - **Labels:** `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
   `metaFilePage`, `metaFilePages`, `activityFileReads` (plural) and
-  `toolNameReadFile`. `describeMetaTool`, `summarizeActivity` and
+  `toolNameReadFile`; `creditsStopped`, `creditsStoppedProvider`, `turnNotFinished` and
+  `workingWords`.
+  `describeMetaTool`, `summarizeActivity` and
   `describeLatestActivity` still take a label object without them, for the
   library's English.
 

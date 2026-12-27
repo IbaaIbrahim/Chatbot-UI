@@ -5,16 +5,14 @@ import { GatewayStreamClient } from '../api/GatewayStreamClient';
 import { StorageClient, StorageRequestError } from '../api/StorageClient';
 import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
-import {
-    collectPendingApprovals,
-    findPendingClientToolCalls,
-    useConversations,
-} from '../hooks/useConversations';
+import { collectPendingApprovals, useConversations } from '../hooks/useConversations';
+import type { MessageProps } from '../components/MessageBubble/MessageBubble';
 import { isStepSettled } from '../hooks/subAgentSteps';
+import { useRefreshEvery } from '../hooks/useRefreshEvery';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
-import { findTurnToFollow, isFirstTurn } from '../common/runningTurn';
-import { isLegacyHostRequest } from '../common/metaTools';
+import { findPendingClientToolCalls, isQuestionnaire, type PendingClientToolCall } from '../common/pendingCalls';
+import { findTurnToFollow, isFirstTurn, lastTurnOf } from '../common/runningTurn';
 import type { AttachedFile, ConversationDetail, SendMessageOptions, UserCredits } from '../api/types';
 import type { McpServersAdapter, SkillsAdapter, StandingContextService } from '../store/types';
 import { pickableSkills, type ChatSkill } from '../common/skills';
@@ -23,6 +21,7 @@ import { useMcpServers } from '../hooks/useMcpServers';
 import { withEditable } from '../common/standingContext';
 import { summarizeUsage } from '../common/usageSummary';
 import { creditAlertFor, creditAlertKey } from '../common/creditAlert';
+import { awaitsCredits } from '../common/creditStop';
 import { resolveChatbotConfig } from '../common/chatbotConfig';
 import { formattingLocale, labelledError } from '../common/i18n';
 import { blockLanguagesOf } from '../common/markdownBlocks';
@@ -52,6 +51,9 @@ const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = R
  * one; past the second the title appears on the next read anyway.
  */
 const TITLE_REFRESH_DELAYS_MS = [3000, 8000];
+
+/** How often a user with no credits left is asked about again while the chat is in view. */
+const CREDITS_RECHECK_SECONDS = 30;
 
 const CONFIG_GROUPS = ['icons', 'header', 'composer', 'sidebar', 'greeting', 'markdown'] as const;
 const CONFIG_LISTS = ['suggestions', 'quickActions', 'featureCards'] as const;
@@ -177,6 +179,12 @@ export interface ChatbotProviderProps {
      * only the host knows its own routes, so the library cannot build one.
      */
     conversationLink?: (conversationId: string) => string;
+    /**
+     * How often, in seconds, to ask the server what changed elsewhere: a message sent
+     * from another tab or device, a new conversation, a new title. At least 2; without
+     * it, or at 0, nothing is asked. A hidden tab and a closed chat ask nothing.
+     */
+    refreshIntervalSeconds?: number;
 }
 
 /**
@@ -218,6 +226,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     onSwitchMode,
     onShare,
     conversationLink,
+    refreshIntervalSeconds,
 }) => {
     // Before any child effect can issue a request.
     configureLocalNetworkAccess({ enabled: allowLocalNetworkAccess });
@@ -238,9 +247,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         () => resolveChatbotConfig([config, ...overrideLayers.map(entry => entry.layer)]),
         [config, overrideLayers]
     );
-    // What the turn's hooks write into a message — a notice, an error, a
-    // check-in — is written in the language in force when it happens: read
-    // through a ref, so the hooks' callbacks need not change with it.
+    // What the turn's hooks write into a message — an error, a check-in — is
+    // written in the language in force when it happens: read through a ref, so
+    // the hooks' callbacks need not change with it.
     const labelsRef = useRef(resolvedConfig.labels);
     labelsRef.current = resolvedConfig.labels;
     const languageRef = useRef(resolvedConfig.language);
@@ -463,6 +472,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         activeConversationId,
         search,
         fetchConversations,
+        refreshQuietly,
         loadMore,
         selectConversation,
         readConversation,
@@ -603,6 +613,13 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         if (isOpen && creditAlertsOn) void refreshCredits();
     }, [isOpen, creditAlertsOn, refreshCredits]);
 
+    // Out of credits, the composer and a stopped turn's *Continue* are both waiting
+    // for the figures to change, and a renewal happens somewhere else.
+    const isWaitingForCredits = credits?.can_run === false || awaitsCredits(messages);
+    useRefreshEvery(CREDITS_RECHECK_SECONDS, isOpen && creditAlertsOn && isWaitingForCredits, async () => {
+        await refreshCredits();
+    });
+
     // --- The composer, which registers itself when it mounts ---
     const composerRef = useRef<ComposerControl | null>(null);
 
@@ -650,11 +667,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         [sendStreamMessage, refreshListAfterTurn, activeConversationId, gateway]
     );
 
-    const answerPendingCall = useCallback(
-        async (call: { jobUuid: string; stepUuid: string; toolSlug: string; toolInput: any }) => {
-            // A host request from before ADR-024 is history, never a call to
-            // answer, and its reserved slug must never reach a host tool.
-            if (isLegacyHostRequest(call.toolSlug)) return;
+    /** Ask a questionnaire the history shows open. Only a questionnaire: see `QUESTIONNAIRE_TOOL_SLUG`. */
+    const askPendingQuestionnaire = useCallback(
+        async (call: PendingClientToolCall) => {
             const cfg = registeredTools[call.toolSlug];
             const run = cfg && isClientTool(cfg) ? cfg.run : null;
             if (!gateway?.submitClientToolResult || !run) {
@@ -705,18 +720,69 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
                 }
             }
             // Running, and not from this tab: watch it. Its client tools are
-            // for the tab that sent it, so none is answered from here either.
+            // for the tab that sent it, so none is answered from here either —
+            // but for a questionnaire, which following it asks.
             const runningTurn = gateway?.followStream ? findTurnToFollow(detail.jobs, Date.now()) : null;
             if (runningTurn) {
                 watched(followTurn(id, runningTurn, readAgain));
                 return;
             }
-            const pending = findPendingClientToolCalls(detail.jobs);
-            if (pending.length === 0) return;
-            await answerPendingCall(pending[0]);
+            // Not followed: the client cannot, or the turn has been silent for
+            // too long. Opening a conversation runs none of the host's tools,
+            // which may be running in the tab that sent the message.
+            const lastTurn = lastTurnOf(detail.jobs);
+            const pending = lastTurn ? findPendingClientToolCalls([lastTurn]) : [];
+            const questionnaire = pending.find(isQuestionnaire);
+            if (questionnaire) await askPendingQuestionnaire(questionnaire);
+            else if (pending.length > 0) setStaleClientCall(true);
         },
-        [gateway, resumeTurn, followTurn, readConversation, loadConversation, answerPendingCall, refreshListAfterTurn]
+        [
+            gateway, resumeTurn, followTurn, readConversation, loadConversation,
+            askPendingQuestionnaire, refreshListAfterTurn,
+        ]
     );
+
+    // What is on screen: the conversation's last turn, and its `updated_at` when that
+    // was last compared with the server's.
+    const shownTurnRef = useRef<string | null>(null);
+    const comparedRef = useRef<{ id: string; updatedAt: string } | null>(null);
+
+    const showConversation = useCallback(
+        async (id: string, { messages, detail }: { messages: MessageProps[]; detail: ConversationDetail }) => {
+            shownTurnRef.current = lastTurnOf(detail.jobs)?.uuid ?? null;
+            comparedRef.current = { id, updatedAt: detail.updated_at };
+            setPendingQuestionnaire(null);
+            setStaleClientCall(false);
+            loadConversation(messages, collectPendingApprovals(detail.jobs));
+            await applyLoadedConversation(id, detail);
+        },
+        [loadConversation, applyLoadedConversation]
+    );
+
+    /**
+     * Ask what changed elsewhere (`refreshIntervalSeconds`): the list, and the open
+     * conversation when the list says it moved. A turn this page has not shown is then
+     * drawn and followed, as when the conversation is opened.
+     */
+    const isBusyRef = useRef(false);
+    isBusyRef.current = isThinking || isResuming;
+    const checkForUpdates = useCallback(async () => {
+        const newest = await refreshQuietly();
+        const id = gateway?.getConversationId?.() ?? null;
+        const updatedAt = newest.find(summary => summary.uuid === id)?.updated_at;
+        // A turn on this page is already live, and the list is read again when it ends.
+        if (!id || !updatedAt || isBusyRef.current) return;
+        if (comparedRef.current?.id === id && comparedRef.current.updatedAt === updatedAt) return;
+
+        const loaded = await readConversation(id);
+        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
+        comparedRef.current = { id, updatedAt };
+        const last = lastTurnOf(loaded.detail.jobs)?.uuid ?? null;
+        if (last && last !== shownTurnRef.current && last !== gateway?.getLastJobId?.(id)) {
+            await showConversation(id, loaded);
+        }
+    }, [gateway, refreshQuietly, readConversation, showConversation]);
+    useRefreshEvery(refreshIntervalSeconds, isOpen && Boolean(gateway), checkForUpdates);
 
     const handleSelectConversation = useCallback(
         async (id: string): Promise<boolean> => {
@@ -728,14 +794,10 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             if (departing && departing !== id) {
                 gateway?.parkStream?.(departing);
             }
-            setPendingQuestionnaire(null);
-            setStaleClientCall(false);
-
-            loadConversation(loaded.messages, collectPendingApprovals(loaded.detail.jobs));
-            await applyLoadedConversation(id, loaded.detail);
+            await showConversation(id, loaded);
             return true;
         },
-        [gateway, selectConversation, loadConversation, applyLoadedConversation]
+        [gateway, selectConversation, showConversation]
     );
 
     const handleNewChat = useCallback(() => {

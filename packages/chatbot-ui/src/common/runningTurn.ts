@@ -12,9 +12,7 @@
  */
 
 import type { ConversationJob } from '../api/types';
-
-/** The statuses a job never leaves (`JobStatus` on the platform). */
-const OVER_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'expired']);
+import { isJobOver, openQuestionnairesOf, type PendingClientToolCall } from './pendingCalls';
 
 /**
  * How long a turn may show no sign of life and still be taken for running.
@@ -33,12 +31,21 @@ export interface FollowedTurn {
     startedAt: string;
     /** The turn's last sign of life the history shows, in epoch milliseconds. */
     lastActivityAt: number;
+    /**
+     * The questionnaires it waits on. The stream that asked them is kept for a
+     * day and the wait has no end, so past that only the history has them.
+     */
+    questionnaires: PendingClientToolCall[];
 }
 
 /** What the history says about one turn. */
 export interface TurnState {
     isOver: boolean;
-    /** The run holds a call until the user decides on it, however long that takes. */
+    /**
+     * The run waits on the user, to decide on a call or to answer a
+     * questionnaire, however long that takes. Waiting on another client tool
+     * does not count: no user of this page can end that.
+     */
     awaitsDecision: boolean;
     lastActivityAt: number;
 }
@@ -60,12 +67,13 @@ function lastActivityOf(job: ConversationJob): number {
 
 function awaitsDecision(job: ConversationJob): boolean {
     return (job.pending_approvals ?? []).length > 0
+        || openQuestionnairesOf(job).length > 0
         || (job.sub_agent_jobs ?? []).some(awaitsDecision);
 }
 
 function stateOf(job: ConversationJob): TurnState {
     return {
-        isOver: OVER_STATUSES.has(job.status),
+        isOver: isJobOver(job),
         awaitsDecision: awaitsDecision(job),
         lastActivityAt: lastActivityOf(job),
     };
@@ -83,18 +91,27 @@ export function isFirstTurn(jobs: ConversationJob[]): boolean {
 }
 
 /**
- * The turn to follow in a conversation this tab has just opened, or `null`.
- *
- * Only the last turn: an earlier one that never ended was abandoned, and the
- * user has moved on from it. A delegated sub-agent the server lists at top
- * level (its parent's step is not stored yet) is no turn; its parent is.
+ * The conversation's last turn, the only one still worth waiting on: an earlier
+ * one that never ended was abandoned, and the user has moved on from it. A
+ * delegated sub-agent the server lists at top level (its parent's step is not
+ * stored yet) is no turn; its parent is.
  */
-export function findTurnToFollow(jobs: ConversationJob[], now: number): FollowedTurn | null {
+export function lastTurnOf(jobs: ConversationJob[]): ConversationJob | null {
     const turns = jobs.filter(job => !job.triggered_by_job_uuid || job.handoff);
-    const last = turns[turns.length - 1];
+    return turns[turns.length - 1] ?? null;
+}
+
+/** The turn to follow in a conversation this tab has just opened, or `null`. */
+export function findTurnToFollow(jobs: ConversationJob[], now: number): FollowedTurn | null {
+    const last = lastTurnOf(jobs);
     if (!last) return null;
     const state = stateOf(last);
     if (state.isOver) return null;
     if (!state.awaitsDecision && now - state.lastActivityAt > TURN_SILENCE_LIMIT_MS) return null;
-    return { jobUuid: last.uuid, startedAt: last.created_at, lastActivityAt: state.lastActivityAt };
+    return {
+        jobUuid: last.uuid,
+        startedAt: last.created_at,
+        lastActivityAt: state.lastActivityAt,
+        questionnaires: openQuestionnairesOf(last),
+    };
 }

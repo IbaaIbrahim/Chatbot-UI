@@ -75,6 +75,36 @@ export function patchStepAt(
     );
 }
 
+/**
+ * Set the status of an approval's card, at any depth: a call a sub-agent holds
+ * has its card in the sub-agent's block. The same array when it is not there.
+ */
+export function setConfirmStatus(
+    steps: MessageStep[],
+    approvalUuid: string,
+    confirmStatus: MessageStep['confirmStatus'],
+): MessageStep[] {
+    let changed = false;
+    const next = steps.map(step => {
+        if (step.type === 'confirm-request' && step.toolCallId === approvalUuid) {
+            changed = true;
+            return { ...step, confirmStatus };
+        }
+        const subSteps = step.subSteps && setConfirmStatus(step.subSteps, approvalUuid, confirmStatus);
+        if (!subSteps || subSteps === step.subSteps) return step;
+        changed = true;
+        return withSubSteps(step, subSteps);
+    });
+    return changed ? next : steps;
+}
+
+/** Whether an approval's card waits for the user's answer, at any depth. */
+export function hasOpenConfirm(steps: MessageStep[] | undefined): boolean {
+    return (steps ?? []).some(step => (
+        step.type === 'confirm-request' ? (step.confirmStatus ?? 'pending') === 'pending' : hasOpenConfirm(step.subSteps)
+    ));
+}
+
 /** Whether a call the transcript shows, at any depth, has its result. */
 export function isStepSettled(messages: MessageProps[], stepId: string): boolean {
     const isSettledIn = (steps: MessageStep[] | undefined): boolean => (steps ?? []).some(step => (

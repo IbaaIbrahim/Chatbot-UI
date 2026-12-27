@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatbotProvider } from '../context/ChatbotContext';
 import { findTurnToFollow, TURN_SILENCE_LIMIT_MS } from '../common/runningTurn';
+import { DEFAULT_LABELS } from '../common/labels';
 import type { ToolConfig } from '../common/toolConfig';
 import { useChatActions, useChatState } from '../store/hooks';
 import { GatewayStreamClient } from './GatewayStreamClient';
@@ -63,6 +64,7 @@ function llmStep(uuid: string, text: string): ConversationStep {
 class Platform {
     jobs: ConversationJob[] = [];
     answers: Array<{ jobUuid: string; body: any; status: number }> = [];
+    approvals: Array<{ jobUuid: string; body: any }> = [];
     /** The `Last-Event-ID` of every stream opened, in order. */
     cursors: Array<string | null> = [];
     cancelled: string[] = [];
@@ -70,6 +72,7 @@ class Platform {
     /** What the list calls the conversation; the platform names it a moment after its first turn. */
     title = 'prompt of job-1';
     listReads = 0;
+    updatedAt = iso(NOW - 60_000);
     mintStatus = 200;
     private entries: Entry[] = [];
     private readers = new Set<Reader>();
@@ -88,6 +91,11 @@ class Platform {
         };
         this.entries.push(entry);
         for (const reader of [...this.readers]) reader.deliver(entry);
+    }
+
+    /** What Redis does a day after the last entry. */
+    deleteStream() {
+        this.entries = [];
     }
 
     private get tail(): number {
@@ -140,6 +148,7 @@ class Platform {
         }
         if (url === `${GATEWAY_URL}/v1/user/jobs`) {
             this.jobs.push(job(JOB));
+            this.updatedAt = iso(Date.now());
             return reply(201, { job: { uuid: JOB, stream_url: this.streamUrl(this.tail) } });
         }
         if (url.endsWith('/stream-token')) {
@@ -157,15 +166,19 @@ class Platform {
             if (status === 202) this.publish('tool_result', { ...body, tool_slug: 'any' });
             return reply(status);
         }
+        if (url.endsWith('/tool-approvals')) {
+            this.approvals.push({ jobUuid: url.split('/').slice(-2)[0], body: JSON.parse(String(init?.body)) });
+            return reply(202);
+        }
         if (url === `${GATEWAY_URL}/v1/user/conversations/${CONVERSATION}`) {
             this.detailReads += 1;
             return reply(200, {
-                conversation: { uuid: CONVERSATION, title: 't', created_at: '', updated_at: '', jobs: structuredClone(this.jobs) },
+                conversation: { uuid: CONVERSATION, title: 't', created_at: '', updated_at: this.updatedAt, jobs: structuredClone(this.jobs) },
             });
         }
         if (url.startsWith(`${GATEWAY_URL}/v1/user/conversations`)) {
             this.listReads += 1;
-            const items = [{ uuid: CONVERSATION, title: this.title, created_at: iso(NOW), updated_at: iso(NOW) }];
+            const items = [{ uuid: CONVERSATION, title: this.title, created_at: iso(NOW), updated_at: this.updatedAt }];
             return reply(200, { conversations: { items, pagination: { total: 1, page: 1, per_page: 20, pages: 1 } } });
         }
         throw new Error(`unexpected request to ${url}`);
@@ -483,7 +496,9 @@ describe('a copy of the tab that sent the turn', () => {
 describe('ChatbotProvider — opening a conversation whose turn another tab sent', () => {
     let root: Root | null = null;
     let container: HTMLElement | null = null;
-    let state: { isBusy: boolean; answer: any; count: number; questions: unknown; titles: string[] };
+    let state: {
+        isBusy: boolean; answer: any; count: number; questions: unknown; titles: string[]; isStale: boolean;
+    };
 
     let actions: ReturnType<typeof useChatActions>;
 
@@ -494,17 +509,20 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         const questions = useChatState(s => s.pendingQuestions);
         const conversations = useChatState(s => s.conversations);
         const titles = conversations.map(conversation => conversation.title);
-        state = { isBusy, questions, titles, count: messages.length, answer: messages[messages.length - 1] };
+        const isStale = useChatState(s => s.staleClientCall);
+        const answer = messages[messages.length - 1];
+        state = { isBusy, questions, titles, isStale, count: messages.length, answer };
         return null;
     };
 
-    async function openChat() {
+    type ProviderProps = Partial<React.ComponentProps<typeof ChatbotProvider>>;
+
+    async function openChat(tools: Record<string, ToolConfig> = {}, client = newTab(), props: ProviderProps = {}) {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
-        const client = newTab();
         await act(async () => {
-            root!.render(<ChatbotProvider client={client}><Probe /></ChatbotProvider>);
+            root!.render(<ChatbotProvider client={client} tools={tools} {...props}><Probe /></ChatbotProvider>);
             await pass(0);
         });
     }
@@ -577,6 +595,86 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         expect(platform.listReads - before).toBe(2);
     });
 
+    describe('left open, with refreshIntervalSeconds', () => {
+        const openAndRefresh = (props: ProviderProps = { refreshIntervalSeconds: 5 }) => openChat({}, newTab(), props);
+
+        beforeEach(() => {
+            platform.jobs = [job(EARLIER, { status: 'completed', steps: [llmStep('step-0', 'Hello.')] })];
+        });
+
+        it('shows a message another tab sends, follows its answer, and redraws nothing after it', async () => {
+            await openAndRefresh();
+            expect(state).toMatchObject({ isBusy: false, count: 2 });
+
+            await during(() => { void sendFrom(newTab()); }, 1_000);
+            expect(state.count).toBe(2);
+            await during(() => {}, 5_000);
+            expect(state.isBusy).toBe(true);
+
+            await during(() => {
+                platform.publish('token', { text: 'It is an invoice.' });
+                platform.publish('end');
+            });
+            expect(state).toMatchObject({ isBusy: false, count: 4 });
+            expect(state.answer.content).toBe('It is an invoice.');
+
+            const reads = platform.detailReads;
+            platform.jobs[1] = { ...platform.jobs[1], status: 'completed' };
+            platform.updatedAt = iso(Date.now());
+            const answered = state.answer;
+            await during(() => {}, 30_000);
+            // The turn it has just shown moved the conversation: one look, and no more.
+            expect(platform.detailReads - reads).toBe(1);
+            expect(state.answer).toBe(answered);
+        });
+
+        it('shows a turn that began and ended between two reads', async () => {
+            await openAndRefresh();
+            platform.jobs.push(job(JOB, { status: 'completed', steps: [llmStep('step-1', 'It is an invoice.')] }));
+            platform.updatedAt = iso(Date.now() + 1);
+            await during(() => {}, 5_000);
+            expect(state).toMatchObject({ isBusy: false, count: 4 });
+            expect(state.answer.content).toBe('It is an invoice.');
+        });
+
+        it('reads the list alone while nothing changes', async () => {
+            await openAndRefresh();
+            const [lists, details] = [platform.listReads, platform.detailReads];
+            await during(() => {}, 20_000);
+            expect(platform.listReads - lists).toBe(4);
+            expect(platform.detailReads - details).toBe(0);
+        });
+
+        it('shows a title given elsewhere', async () => {
+            await openAndRefresh();
+            platform.title = 'Renamed on the phone';
+            await during(() => {}, 5_000);
+            expect(state.titles).toEqual(['Renamed on the phone']);
+        });
+
+        it.each<[string, ProviderProps]>([
+            ['without it', {}],
+            ['at 0', { refreshIntervalSeconds: 0 }],
+            ['while the chat is closed', { refreshIntervalSeconds: 5, open: false }],
+        ])('asks nothing %s', async (_when, props) => {
+            await openAndRefresh(props);
+            const lists = platform.listReads;
+            await during(() => {}, 60_000);
+            expect(platform.listReads).toBe(lists);
+        });
+
+        it('asks nothing in a hidden tab, and at once when it is shown', async () => {
+            const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+            await openAndRefresh();
+            const lists = platform.listReads;
+            await during(() => {}, 60_000);
+            expect(platform.listReads).toBe(lists);
+            hidden.mockReturnValue(false);
+            await during(() => { document.dispatchEvent(new Event('visibilitychange')); });
+            expect(platform.listReads - lists).toBe(1);
+        });
+    });
+
     it('does not take an abandoned run for a running one', async () => {
         const longAgo = iso(NOW - TURN_SILENCE_LIMIT_MS - 60_000);
         platform.jobs = [job(JOB, { created_at: longAgo, updated_at: longAgo })];
@@ -597,6 +695,125 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => answer('blue'));
         expect(state.questions).toBeNull();
         expect(state.isBusy).toBe(true);
+    });
+
+    describe('a call still waiting', () => {
+        const HOUR = 60 * 60_000;
+        const QUESTIONS = { questions: [{ question: 'Which?' }] };
+
+        function waitingStep(uuid: string, slug: string, at: number, overrides: Partial<ConversationStep> = {}): ConversationStep {
+            return {
+                ...llmStep(uuid, ''), step_type: 'tool_call', status: 'waiting', waiting_for: 'client_tool', dispatch_mode: 'client',
+                tool_slug: slug, tool_input: slug === 'ask_user_questions' ? QUESTIONS : {}, response_payload: null,
+                started_at: iso(at), completed_at: null, ...overrides,
+            };
+        }
+
+        /** The turn's row and its stream, as the call left them `age` ago. */
+        async function waitSince(age: number, waiting: (at: number) => ConversationStep) {
+            const at = NOW - age;
+            vi.setSystemTime(at);
+            platform.jobs = [job(JOB, { steps: [llmStep('step-0', 'Let me ask.'), waiting(at)] })];
+            platform.publish('token', { text: 'Let me ask.' });
+            const { uuid, tool_slug, tool_input } = platform.jobs[0].steps[1];
+            platform.publish('client_tool_call', { step_uuid: uuid, tool_slug, tool_input });
+            vi.setSystemTime(NOW);
+        }
+
+        it('is a questionnaire answered from the history once its stream is gone, and the turn goes on', async () => {
+            await waitSince(30 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            platform.deleteStream();
+            await openChat();
+            expect(state.answer.steps[1]).toMatchObject({ toolSlug: 'ask_user_questions', toolStatus: 'running' });
+            await during(() => {}, 1500);
+            expect(state.questions).toEqual(QUESTIONS.questions);
+
+            await during(() => actions.submitQuestionnaire('blue'));
+            expect(platform.answers).toMatchObject([{ jobUuid: JOB, status: 202, body: { step_uuid: 'call-1', tool_output: 'blue' } }]);
+            expect(state.questions).toBeNull();
+
+            // What came before the question is not on the stream any more: it stays.
+            await during(() => {
+                platform.publish('token', { text: 'Blue it is.' });
+                platform.publish('end');
+            });
+            expect(state.answer.steps.map((row: any) => [row.type, row.toolStatus ?? row.content])).toEqual([
+                ['text', 'Let me ask.'], ['tool-call', 'completed'], ['text', 'Blue it is.'],
+            ]);
+            expect(state.isBusy).toBe(false);
+        });
+
+        it('is asked once while the stream still has it, and shown once', async () => {
+            const run = vi.fn(() => new Promise(() => {}));
+            await waitSince(5 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            await openChat({ ask_user_questions: { run } });
+            await during(() => {}, 5000);
+            expect(run).toHaveBeenCalledTimes(1);
+            expect(run).toHaveBeenCalledWith(QUESTIONS, { tool_slug: 'ask_user_questions', step_uuid: 'call-1', job_uuid: JOB });
+            expect(state.answer.steps.map((row: any) => row.type)).toEqual(['text', 'tool-call']);
+        });
+
+        it.each([
+            ['while the turn is followed', 60_000, false],
+            ['once the turn is silent for too long', 5 * HOUR, true],
+        ])("never runs a tool of the host's, %s", async (_when, age, isStale) => {
+            const run = vi.fn(async () => ({ applied: true }));
+            await waitSince(age, at => waitingStep('call-1', 'apply_change', at));
+            await openChat({ apply_change: { run } });
+            await during(() => {}, 5000);
+            expect(run).not.toHaveBeenCalled();
+            expect(platform.answers).toEqual([]);
+            expect(state.answer.steps[1]).toMatchObject({ toolSlug: 'apply_change', toolStatus: 'running' });
+            expect(state).toMatchObject({ isBusy: !isStale, isStale });
+        });
+
+        it("never runs a tool of the host's recorded as running, nor with a client that cannot follow", async () => {
+            const run = vi.fn(async () => ({ applied: true }));
+            await waitSince(5 * HOUR, at => waitingStep('call-1', 'apply_change', at, { status: 'running', waiting_for: null }));
+            await openChat({ apply_change: { run } }, Object.assign(newTab(), { followStream: undefined }));
+            await during(() => {}, 5000);
+            expect(run).not.toHaveBeenCalled();
+        });
+
+        it('is asked by a client that cannot follow too', async () => {
+            await waitSince(60_000, at => waitingStep('call-1', 'ask_user_questions', at));
+            await openChat({}, Object.assign(newTab(), { followStream: undefined }));
+            expect(state.questions).toEqual(QUESTIONS.questions);
+            await during(() => actions.submitQuestionnaire('blue'));
+            expect(platform.answers).toMatchObject([{ jobUuid: JOB, status: 202 }]);
+        });
+
+        it('is not asked for a turn the user has moved on from, nor for one that ended', async () => {
+            await waitSince(30 * HOUR, at => waitingStep('call-1', 'ask_user_questions', at));
+            platform.deleteStream();
+            platform.jobs = [
+                platform.jobs[0],
+                { ...platform.jobs[0], uuid: 'later', status: 'cancelled' },
+            ];
+            await openChat();
+            await during(() => {}, 5000);
+            expect(state).toMatchObject({ questions: null, isBusy: false, isStale: false });
+            expect(state.answer.steps[1].toolStatus).toBe('failed');
+        });
+
+        it("is a sub-agent's approval, decided from its card in the sub-agent's block", async () => {
+            const pending = { approval_uuid: 'ap-1', tool_slug: 'analyze_file', tool_input: {}, dispatch_mode: 'kafka' };
+            const child = job('child', {
+                triggered_by_job_uuid: JOB,
+                pending_approvals: [pending],
+                steps: [waitingStep('call-2', 'analyze_file', NOW, { waiting_for: 'approval', waiting_ref: 'ap-1', dispatch_mode: 'kafka' })],
+            });
+            platform.jobs = [job(JOB, {
+                steps: [{ ...llmStep('call-1', ''), step_type: 'run_sub_agent', status: 'running', child_job_uuid: 'child' }],
+                sub_agent_jobs: [child],
+            })];
+            await openChat();
+            const cards = () => state.answer.steps[0].subSteps.map((row: any) => [row.type, row.confirmStatus]);
+            expect(cards()).toEqual([['confirm-request', 'pending']]);
+            await during(() => actions.confirmApproval('ap-1'));
+            expect(platform.approvals).toMatchObject([{ jobUuid: 'child', body: { approval_uuid: 'ap-1', decision: 'approved' } }]);
+            expect(cards()).toEqual([['confirm-request', 'confirmed']]);
+        });
     });
 
     it('stops the turn from here, and says so on that turn alone', async () => {
@@ -626,5 +843,15 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
         await during(() => platform.publish('error', { error_message: 'The model refused.' }));
         expect(state.isBusy).toBe(false);
         expect(state.answer.steps).toMatchObject([{ type: 'error', recovery: null }]);
+    });
+
+    it('offers Continue on a turn stopped for credits, in the words of the chat', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await sendFrom(newTab());
+        platform.publish('token', { text: 'Two pages so far.' });
+        await openChat();
+        await during(() => platform.publish('error', { error_code: 'credits_exhausted', error_message: 'You have used all your credits.' }));
+        const [stop] = state.answer.steps!.filter((step: { type: string }) => step.type === 'error');
+        expect(stop).toMatchObject({ content: DEFAULT_LABELS.creditsStopped, recovery: 'continue', awaitsCredits: true });
     });
 });

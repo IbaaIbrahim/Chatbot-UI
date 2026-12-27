@@ -18,7 +18,9 @@ import { isClientTool, isServerTool } from '../common/toolConfig';
 import type { ClientToolConfig, ToolConfig } from '../common/toolConfig';
 import { blockLanguagesOf } from '../common/markdownBlocks';
 import { isLegacyHostRequest } from '../common/metaTools';
+import { creditStopLabel } from '../common/creditStop';
 import { labelledError } from '../common/i18n';
+import { QUESTIONNAIRE_TOOL_SLUG, type PendingClientToolCall } from '../common/pendingCalls';
 import { turnStateOf, type FollowedTurn } from '../common/runningTurn';
 import { claimTurn, releaseTurn } from '../common/turnOwnership';
 import { TurnWatch, type TurnVerdict } from './turnWatch';
@@ -165,11 +167,12 @@ function publishedAt(eventId: string | null): number {
 }
 
 /**
- * The one client tool a following tab runs too: it asks the person a question
- * and touches nothing else, so it may be on both screens. The gateway takes the
- * first answer and refuses the second.
+ * How long after the history's last sign of life a followed turn's first frame
+ * may come and still belong to a replay. A replay opens with the turn's start,
+ * which is older than anything the history shows. A later first frame means the
+ * stream had been deleted, which happens a day after its last entry.
  */
-const QUESTIONNAIRE_TOOL_SLUG = 'ask_user_questions';
+const REPLAY_GAP_LIMIT_MS = 60 * 60 * 1000;
 
 /**
  * How long a resumed reader waits for its first frame before giving up.
@@ -322,6 +325,11 @@ interface StreamSession {
     watch: TurnWatch | null;
     /** Questionnaires on this page that the turn still waits on, by step. */
     openQuestions: Set<string>;
+    /**
+     * The last sign of life in the history a followed turn was opened from,
+     * until the turn's first frame is handed on; ``null`` otherwise.
+     */
+    historyEndsAt: number | null;
 }
 
 /** What names a turn between this browser's tabs. The mint time is the turn's own, kept over a reload and a handoff. */
@@ -431,6 +439,8 @@ export class GatewayStreamClient implements StreamChatClient {
      * one reader, one credential" cannot be forgotten at a call site.
      */
     private sessions = new Map<string, StreamSession>();
+    /** The last turn this page read of each conversation, kept once it is over. */
+    private lastJobIds = new Map<string, string>();
 
     constructor(config: GatewayStreamClientConfig) {
         this.gatewayUrl = config.gatewayUrl.replace(/\/$/, '');
@@ -477,6 +487,7 @@ export class GatewayStreamClient implements StreamChatClient {
                 follows: false,
                 watch: null,
                 openQuestions: new Set(),
+                historyEndsAt: null,
             });
         }
     }
@@ -787,6 +798,11 @@ export class GatewayStreamClient implements StreamChatClient {
         return false;
     }
 
+    /** The last turn this page sent or followed in this conversation, over or not. */
+    getLastJobId(conversationId: string): string | null {
+        return this.lastJobIds.get(conversationId) ?? null;
+    }
+
     /** The job whose turn is re-openable in this conversation, if any. */
     getLiveJobId(conversationId: string): string | null {
         return this.sessions.get(conversationId)?.jobId ?? null;
@@ -844,12 +860,14 @@ export class GatewayStreamClient implements StreamChatClient {
             follows: opts.follows ?? false,
             watch: null,
             openQuestions: new Set(),
+            historyEndsAt: null,
         };
         // Re-opening the same turn keeps it; a new one lets the old one go.
         if (existing && turnKeyOf(existing) !== turnKeyOf(session)) {
             releaseTurn(turnKeyOf(existing));
         }
         this.sessions.set(conversationId, session);
+        this.lastJobIds.set(conversationId, jobId);
         this.persistSession();
         return session;
     }
@@ -942,6 +960,11 @@ export class GatewayStreamClient implements StreamChatClient {
      * would otherwise run once in every tab that listens. And it does not trust
      * the stream to end, or the job's status to be true: see {@link TurnWatch}.
      *
+     * A turn can wait on the user for longer than its stream is kept. Then there
+     * is no replay: a questionnaire is asked from ``turn.questionnaires``, and
+     * the first frame says that it ``continues_history`` rather than starting
+     * the turn over.
+     *
      * ``settled``: the turn is over and the stream did not show how; read the
      * conversation again.
      */
@@ -963,7 +986,25 @@ export class GatewayStreamClient implements StreamChatClient {
             this._closeSession(session);
             return 'expired';
         }
+        session.historyEndsAt = turn.lastActivityAt;
+        this._holdQuestionnaires(session, turn.questionnaires);
         return this._follow(session, turn.lastActivityAt, onEvent, onError);
+    }
+
+    /**
+     * Hold the questionnaires the history shows open, as a replay's are held:
+     * asked once the stream goes quiet, unless it brings the answer. The replay
+     * may bring the same call too, and it stays one call, by its step.
+     */
+    private _holdQuestionnaires(session: StreamSession, questionnaires: PendingClientToolCall[]): void {
+        if (questionnaires.length === 0) return;
+        for (const { jobUuid, stepUuid, toolSlug, toolInput } of questionnaires) {
+            session.deferredClientCalls.set(stepUuid, {
+                event: { job_uuid: jobUuid },
+                payload: { step_uuid: stepUuid, tool_slug: toolSlug, tool_input: toolInput },
+            });
+        }
+        this._armReplayFlush(session);
     }
 
     /** Read a followed turn until it ends, by its stream or by its watch. */
@@ -1467,6 +1508,7 @@ export class GatewayStreamClient implements StreamChatClient {
                         // and the server propagates a cancellation down to it.
                         if (payload.handoff) {
                             session.jobId = String(payload.child_job_uuid);
+                            this.lastJobIds.set(session.conversationId, session.jobId);
                             this.persistSession();
                         }
                     }
@@ -1489,7 +1531,8 @@ export class GatewayStreamClient implements StreamChatClient {
                         continue;
                     }
 
-                    session.watch?.heard(publishedAt(session.lastEventId));
+                    const frameAt = publishedAt(session.lastEventId);
+                    session.watch?.heard(frameAt);
 
                     // A terminal event ends the *turn* only when it says so.
                     // Several jobs now share one conversation-scoped stream, and
@@ -1523,8 +1566,11 @@ export class GatewayStreamClient implements StreamChatClient {
                             continue;
                         }
                         this._closeSession(session);
-                        // The platform's reason as it gave it; without one, the label.
-                        onError(payload.error_message
+                        // A stop for credits in the chat's own words. Any other: the
+                        // platform's reason as it gave it; without one, the label.
+                        const creditStop = creditStopLabel(payload.error_code);
+                        if (creditStop) onError(labelledError(creditStop, payload.error_message || 'The credits ran out'));
+                        else onError(payload.error_message
                             ? new Error(payload.error_message)
                             : labelledError('errorStreamFailed', 'Stream error'));
                         return 'errored';
@@ -1571,6 +1617,9 @@ export class GatewayStreamClient implements StreamChatClient {
                         this._armReplayFlush(session);
                     }
 
+                    const continuesHistory = session.historyEndsAt !== null
+                        && frameAt - session.historyEndsAt > REPLAY_GAP_LIMIT_MS;
+                    session.historyEndsAt = null;
                     const streamEvent: StreamEvent = {
                         type: event.type,
                         data: {
@@ -1578,6 +1627,7 @@ export class GatewayStreamClient implements StreamChatClient {
                             payload,
                             content: event.type === 'token' ? (payload.text ?? '') : undefined,
                             ...(runsElsewhere ? { runs_elsewhere: true } : {}),
+                            ...(continuesHistory ? { continues_history: true } : {}),
                         },
                     };
                     onEvent(streamEvent);

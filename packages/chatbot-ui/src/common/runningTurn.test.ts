@@ -33,7 +33,7 @@ describe('findTurnToFollow', () => {
     it('is the last turn while it runs', () => {
         const jobs = [job('done', { status: 'completed' }), job('running')];
         expect(findTurnToFollow(jobs, NOW)).toEqual({
-            jobUuid: 'running', startedAt: STARTED, lastActivityAt: Date.parse(STARTED),
+            jobUuid: 'running', startedAt: STARTED, lastActivityAt: Date.parse(STARTED), questionnaires: [],
         });
     });
 
@@ -58,6 +58,37 @@ describe('findTurnToFollow', () => {
         const pending_approvals = [{ approval_uuid: 'a', tool_slug: 't', tool_input: {}, dispatch_mode: 'kafka' }];
         const waiting = job('waiting', { created_at: longAgo, updated_at: longAgo, pending_approvals });
         expect(findTurnToFollow([waiting], NOW)?.jobUuid).toBe('waiting');
+    });
+
+    it('is a turn waiting on a questionnaire however long that takes, and names it', () => {
+        const longAgo = minutesAgo(60 * 48);
+        const silent = { created_at: longAgo, updated_at: longAgo };
+        const asked = (overrides: Partial<ConversationStep> = {}) => ({
+            ...step(longAgo),
+            status: 'waiting',
+            waiting_for: 'client_tool',
+            dispatch_mode: 'client',
+            tool_slug: 'ask_user_questions',
+            tool_input: { questions: [] },
+            ...overrides,
+        }) as ConversationStep;
+
+        const questionnaire = { stepUuid: 's', toolSlug: 'ask_user_questions', toolInput: { questions: [] } };
+        expect(findTurnToFollow([job('asks', { ...silent, steps: [asked()] })], NOW)?.questionnaires)
+            .toEqual([{ jobUuid: 'asks', ...questionnaire }]);
+        const child = job('child', { ...silent, steps: [asked()] });
+        expect(findTurnToFollow([job('parent', { ...silent, sub_agent_jobs: [child] })], NOW)?.questionnaires)
+            .toEqual([{ jobUuid: 'child', ...questionnaire }]);
+
+        // Nobody here can answer a tool of the host's, a call recorded as
+        // `running` had an hour, and a turn that is over asks nothing.
+        for (const turn of [
+            { steps: [asked({ tool_slug: 'apply_change' })] },
+            { steps: [asked({ status: 'running', waiting_for: null })] },
+            { steps: [asked()], status: 'cancelled' },
+        ]) {
+            expect(findTurnToFollow([job('silent', { ...silent, ...turn })], NOW)).toBeNull();
+        }
     });
 
     it('is the child that took the turn over, never one that was only delegated to', () => {
