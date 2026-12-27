@@ -98,6 +98,13 @@ export function setConfirmStatus(
     return changed ? next : steps;
 }
 
+/** Whether an approval's card waits for the user's answer, at any depth. */
+export function hasOpenConfirm(steps: MessageStep[] | undefined): boolean {
+    return (steps ?? []).some(step => (
+        step.type === 'confirm-request' ? (step.confirmStatus ?? 'pending') === 'pending' : hasOpenConfirm(step.subSteps)
+    ));
+}
+
 /** Whether a call the transcript shows, at any depth, has its result. */
 export function isStepSettled(messages: MessageProps[], stepId: string): boolean {
     const isSettledIn = (steps: MessageStep[] | undefined): boolean => (steps ?? []).some(step => (

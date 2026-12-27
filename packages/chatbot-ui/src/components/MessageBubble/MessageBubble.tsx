@@ -45,12 +45,11 @@ export interface LocalizeContext {
 }
 
 /**
- * Text the chat wrote into a step itself — an error, a "waiting for
- * capacity" notice, a check-in's or an approval's words — written again each
- * time the step is drawn, so it follows a language switched after it was
- * written (since 4.2). The step's plain field (`content`, `confirmLabel`,
- * `confirmDescription`) keeps the text as first written, for whatever reads
- * the step rather than draws it.
+ * Text the chat wrote into a step itself — an error, a check-in's or an
+ * approval's words — written again each time the step is drawn, so it follows a
+ * language switched after it was written (since 4.2). The step's plain field
+ * (`content`, `confirmLabel`, `confirmDescription`) keeps the text as first
+ * written, for whatever reads the step rather than draws it.
  */
 export type LocalizedText = (context: LocalizeContext) => string;
 
@@ -106,8 +105,8 @@ export interface MessageStep {
      * either throws away a partial answer or silently starts a second billable
      * turn.
      *
-     * A ``notice`` is not a failure at all — the run is healthy and waiting, so
-     * it gets no button and is replaced when the wait ends.
+     * A ``notice`` is not a failure at all, so it gets no button. The chat adds
+     * none of its own since 5.2; one a host adds is still drawn.
      */
     recovery?: 'retry' | 'continue' | null;
     /** An `error` step of a turn stopped for credits: its button waits until there are some (`isOutOfCredits`). */

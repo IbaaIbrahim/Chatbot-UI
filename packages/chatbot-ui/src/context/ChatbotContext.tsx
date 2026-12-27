@@ -247,9 +247,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         () => resolveChatbotConfig([config, ...overrideLayers.map(entry => entry.layer)]),
         [config, overrideLayers]
     );
-    // What the turn's hooks write into a message — a notice, an error, a
-    // check-in — is written in the language in force when it happens: read
-    // through a ref, so the hooks' callbacks need not change with it.
+    // What the turn's hooks write into a message — an error, a check-in — is
+    // written in the language in force when it happens: read through a ref, so
+    // the hooks' callbacks need not change with it.
     const labelsRef = useRef(resolvedConfig.labels);
     labelsRef.current = resolvedConfig.labels;
     const languageRef = useRef(resolvedConfig.language);

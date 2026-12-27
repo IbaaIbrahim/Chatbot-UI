@@ -6,12 +6,15 @@ export interface ThinkingIndicatorProps {
     className?: string;
     size?: number;
     color?: string;
+    /** Shown beside the mark. Not read out: it may change every few seconds. Since 5.2. */
+    text?: string;
 }
 
 export const ThinkingIndicator: React.FC<ThinkingIndicatorProps> = ({
     className = '',
     size = 20,
     color,
+    text,
 }) => {
     const labels = useLabels();
     return (
@@ -26,6 +29,10 @@ export const ThinkingIndicator: React.FC<ThinkingIndicatorProps> = ({
             >
                 <div className="cb-claude-blob" />
             </div>
+            {text && (
+                // Keyed by its text, so each new phrase fades in.
+                <span key={text} className="cb-thinking-words cb-bidi" dir="auto" aria-hidden="true">{text}</span>
+            )}
         </div>
     );
 };

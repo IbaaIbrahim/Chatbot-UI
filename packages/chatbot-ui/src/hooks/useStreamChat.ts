@@ -20,9 +20,9 @@ export interface UseStreamChatOptions {
     /** Per-tool handlers and presentation, forwarded to MessageBubble. */
     tools?: MessageProps['tools'];
     /**
-     * The labels in force, read when the hook writes into a message — a
-     * notice, an error, a check-in, "Stopped." — so it is written in the
-     * chat's language at that moment. The library's English without it.
+     * The labels in force, read when the hook writes into a message — an
+     * error, a check-in, "Stopped." — so it is written in the chat's
+     * language at that moment. The library's English without it.
      */
     getLabels?: () => ChatLabels;
     /** The locale numbers in such text are written for. */
@@ -641,27 +641,6 @@ export const useStreamChat = ({
                 }
             }
 
-            // The run is waiting for token capacity, not failing. A notice with
-            // no button: it resumes by itself, and the only thing the user needs
-            // is to know why nothing is moving.
-            if (event.type === 'rate_limited') {
-                const seconds = Number(
-                    event.data?.payload?.retry_after_seconds ?? 0
-                );
-                const waiting: LocalizedText = ({ format }) => (seconds > 0
-                    ? format.label(format.labels.waitingForCapacityIn, { seconds: format.number(seconds) })
-                    : format.labels.waitingForCapacity);
-                editSteps(steps => [
-                    ...steps.filter(step => step.type !== 'notice'),
-                    {
-                        id: `${assistantId}-waiting`,
-                        type: 'notice' as const,
-                        content: writeNow(waiting),
-                        localizedContent: waiting,
-                    },
-                ]);
-            }
-
             // Handle approval_resolved: authoritative confirmation of how a
             // gate was settled. Not redundant with the local button press —
             // a second tab watching this run never saw that press, and a
@@ -886,14 +865,11 @@ export const useStreamChat = ({
             setMessages(prev => prev.map(m => {
                 if (m.id !== assistantId) return m;
                 const steps = m.steps ?? [];
-                const producedSomething = Boolean(m.content?.trim())
-                    || steps.some(step => step.type !== 'notice');
+                const producedSomething = Boolean(m.content?.trim()) || steps.length > 0;
                 return {
                     ...m,
                     steps: [
-                        // A pending notice is replaced: the wait is over, and
-                        // this is what it ended as.
-                        ...steps.filter(step => step.type !== 'notice'),
+                        ...steps,
                         {
                             id: `${assistantId}-error`,
                             type: 'error' as const,
@@ -952,20 +928,7 @@ export const useStreamChat = ({
             await client.sendMessage(
                 text,
                 handlers.handleEvent,
-                () => {
-                    // The wait, if there was one, is over. A notice left behind
-                    // would claim the run is waiting after it has finished.
-                    setMessages(prev => prev.map(m =>
-                        m.id === assistantId
-                            ? {
-                                ...m,
-                                steps: (m.steps ?? []).filter(
-                                    x => x.type !== 'notice'
-                                ),
-                            }
-                            : m
-                    ));
-                },
+                () => undefined,
                 handlers.handleError,
                 fileIds,
                 invokedSkill ? { invokedSkill } : undefined,
@@ -1030,8 +993,8 @@ export const useStreamChat = ({
     ) => {
         // A turn that reloaded before producing anything has no bubble at all —
         // jobsToMessageProps omits an assistant message with no text and no
-        // steps — so make sure there is somewhere for the replay, or the notice,
-        // to land. An existing bubble is left exactly as the history read
+        // steps — so make sure there is somewhere for the replay to land.
+        // An existing bubble is left exactly as the history read
         // rendered it.
         setMessages(prev => prev.some(m => m.id === assistantMessageId)
             ? prev
