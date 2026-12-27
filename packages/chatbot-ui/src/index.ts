@@ -127,6 +127,7 @@ export * from './components/WelcomeScreen/WelcomeScreen';
 // --- Transcript building blocks ---------------------------------------------
 export * from './components/MessageBubble/MessageBubble';
 export * from './components/ThinkingIndicator/ThinkingIndicator';
+export { WorkingIndicator } from './components/WorkingIndicator/WorkingIndicator';
 export * from './components/BlinkingIndicator/BlinkingIndicator';
 export * from './components/ToolInvocation/ToolInvocation';
 export { ToolActionControl } from './components/ToolInvocation/ToolInvocation';
@@ -278,13 +279,7 @@ export type {
 } from './api/types';
 export { ConversationClient } from './api/ConversationClient';
 export type { GatewayError } from './api/ConversationClient';
-export {
-    useConversations,
-    hasPendingClientToolCall,
-    findPendingClientToolCalls,
-    collectPendingApprovals,
-} from './hooks/useConversations';
-export type {
-    UseConversationsResult,
-    PendingClientToolCall,
-} from './hooks/useConversations';
+export { useConversations, collectPendingApprovals } from './hooks/useConversations';
+export type { UseConversationsResult } from './hooks/useConversations';
+export { hasPendingClientToolCall, findPendingClientToolCalls } from './common/pendingCalls';
+export type { PendingClientToolCall } from './common/pendingCalls';

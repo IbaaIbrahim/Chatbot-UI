@@ -196,6 +196,12 @@ export interface ChatLabels extends DeprecatedLabels {
     retry: string;
     continue: string;
     thinking: string;
+    /**
+     * What stands beside the moving mark while a turn runs: phrases with a `|`
+     * between them, one at a time in no order. Each must be true whatever the
+     * run is doing, waiting included. A single phrase is always shown. Since 5.2.
+     */
+    workingWords: string;
     thoughtBriefly: string;
     show: string;
     hide: string;
@@ -614,9 +620,9 @@ export interface ChatLabels extends DeprecatedLabels {
     staleTurnNotice: string;
     /** What "Continue" sends to the agent when the run it would resume has ended. */
     continuePrompt: string;
-    /** The run is waiting for capacity. */
+    /** @deprecated Shown nowhere since 5.2: a run that waits shows `workingWords`, as any other. */
     waitingForCapacity: string;
-    /** The same, with `{seconds}` until it resumes. */
+    /** @deprecated Shown nowhere since 5.2, as `waitingForCapacity`. */
     waitingForCapacityIn: string;
     /** A check-in's question (the agent has worked for a while). */
     checkInTitle: string;
@@ -635,6 +641,12 @@ export interface ChatLabels extends DeprecatedLabels {
     approvalOnServerWith: string;
     /** A turn that failed with no reason given. */
     errorGeneric: string;
+    /** A turn stopped because the user's or the organization's credits ran out. Since 5.2. */
+    creditsStopped: string;
+    /** The same, when it was the account behind the organization that ran out. Since 5.2. */
+    creditsStoppedProvider: string;
+    /** A turn read back from the history that failed or was given up. Since 5.2. */
+    turnNotFinished: string;
     /** After a reason a retry may fix, on a line of its own. */
     errorTryAgain: string;
     errorGatewayUnreachable: string;
@@ -877,6 +889,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     retry: 'Retry',
     continue: 'Continue',
     thinking: 'Thinking…',
+    workingWords: 'Working…|Thinking…|Pondering…|Mulling it over…|Connecting the dots…|Piecing it together…'
+        + '|Working through it…|Figuring it out…|Brewing…|Crunching…',
     thoughtBriefly: 'Thought for a few seconds',
     show: 'Show',
     hide: 'Hide',
@@ -1148,6 +1162,9 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     approvalInAppWith: 'The assistant wants to run {tool} in this app with:',
     approvalOnServerWith: 'The assistant wants to run {tool} on the server with:',
     errorGeneric: 'Something went wrong. Please try again.',
+    creditsStopped: "The credits ran out, so this stopped here. What was done so far is kept, and you can continue it once they're renewed or raised.",
+    creditsStoppedProvider: 'The account behind your organization ran out of credits, so this stopped here. What was done so far is kept, and you can continue it once it has some.',
+    turnNotFinished: 'This turn stopped before it finished.',
     errorTryAgain: 'Please try again.',
     errorGatewayUnreachable: 'Gateway unreachable',
     errorRateLimited: 'Too many requests just now. Please try again shortly.',

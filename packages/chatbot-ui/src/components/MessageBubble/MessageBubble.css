@@ -1026,8 +1026,13 @@
     transition: var(--cb-transition-state);
 }
 
-.cb-error-action:hover {
+.cb-error-action:hover:not(:disabled) {
     background: color-mix(in srgb, var(--cb-status-failed) 20%, transparent);
+}
+
+.cb-error-action:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .cb-error-action:focus-visible {

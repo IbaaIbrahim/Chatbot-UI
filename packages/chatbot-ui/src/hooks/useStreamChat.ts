@@ -6,10 +6,11 @@ import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
 import { settledToolStatus } from '../api/toolOutput';
-import { StepPath, appendStepAt, appendTextAt, patchStepAt } from './subAgentSteps';
+import { StepPath, appendStepAt, appendTextAt, patchStepAt, setConfirmStatus } from './subAgentSteps';
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
+import { isCreditStop } from '../common/creditStop';
 import type { FollowedTurn } from '../common/runningTurn';
 
 export interface UseStreamChatOptions {
@@ -19,9 +20,9 @@ export interface UseStreamChatOptions {
     /** Per-tool handlers and presentation, forwarded to MessageBubble. */
     tools?: MessageProps['tools'];
     /**
-     * The labels in force, read when the hook writes into a message — a
-     * notice, an error, a check-in, "Stopped." — so it is written in the
-     * chat's language at that moment. The library's English without it.
+     * The labels in force, read when the hook writes into a message — an
+     * error, a check-in, "Stopped." — so it is written in the chat's
+     * language at that moment. The library's English without it.
      */
     getLabels?: () => ChatLabels;
     /** The locale numbers in such text are written for. */
@@ -165,6 +166,7 @@ export function describeStreamError(
 ): string {
     const detail = describeLabelledError(error, labels, language) ?? error?.message?.trim();
     if (!detail) return labels.errorGeneric;
+    if (isCreditStop(error)) return detail;
     const permanent = NON_RETRYABLE_ERROR_PATTERNS.some((pattern) => pattern.test(detail));
     return permanent ? detail : `${detail}\n\n${labels.errorTryAgain}`;
 }
@@ -248,15 +250,8 @@ export const useStreamChat = ({
             prev.map(m => {
                 if (!m.steps) return m;
                 if (messageId && m.id !== messageId) return m;
-                let changed = false;
-                const steps = m.steps.map(s => {
-                    if (s.type !== 'confirm-request' || s.toolCallId !== approvalUuid) {
-                        return s;
-                    }
-                    changed = true;
-                    return { ...s, confirmStatus: status };
-                });
-                return changed ? { ...m, steps } : m;
+                const steps = setConfirmStatus(m.steps, approvalUuid, status);
+                return steps === m.steps ? m : { ...m, steps };
             })
         );
     }, []);
@@ -646,27 +641,6 @@ export const useStreamChat = ({
                 }
             }
 
-            // The run is waiting for token capacity, not failing. A notice with
-            // no button: it resumes by itself, and the only thing the user needs
-            // is to know why nothing is moving.
-            if (event.type === 'rate_limited') {
-                const seconds = Number(
-                    event.data?.payload?.retry_after_seconds ?? 0
-                );
-                const waiting: LocalizedText = ({ format }) => (seconds > 0
-                    ? format.label(format.labels.waitingForCapacityIn, { seconds: format.number(seconds) })
-                    : format.labels.waitingForCapacity);
-                editSteps(steps => [
-                    ...steps.filter(step => step.type !== 'notice'),
-                    {
-                        id: `${assistantId}-waiting`,
-                        type: 'notice' as const,
-                        content: writeNow(waiting),
-                        localizedContent: waiting,
-                    },
-                ]);
-            }
-
             // Handle approval_resolved: authoritative confirmation of how a
             // gate was settled. Not redundant with the local button press —
             // a second tab watching this run never saw that press, and a
@@ -891,14 +865,11 @@ export const useStreamChat = ({
             setMessages(prev => prev.map(m => {
                 if (m.id !== assistantId) return m;
                 const steps = m.steps ?? [];
-                const producedSomething = Boolean(m.content?.trim())
-                    || steps.some(step => step.type !== 'notice');
+                const producedSomething = Boolean(m.content?.trim()) || steps.length > 0;
                 return {
                     ...m,
                     steps: [
-                        // A pending notice is replaced: the wait is over, and
-                        // this is what it ended as.
-                        ...steps.filter(step => step.type !== 'notice'),
+                        ...steps,
                         {
                             id: `${assistantId}-error`,
                             type: 'error' as const,
@@ -907,6 +878,7 @@ export const useStreamChat = ({
                             recovery: producedSomething
                                 ? ('continue' as const)
                                 : canRetry ? ('retry' as const) : null,
+                            awaitsCredits: isCreditStop(error),
                         },
                     ],
                 };
@@ -956,20 +928,7 @@ export const useStreamChat = ({
             await client.sendMessage(
                 text,
                 handlers.handleEvent,
-                () => {
-                    // The wait, if there was one, is over. A notice left behind
-                    // would claim the run is waiting after it has finished.
-                    setMessages(prev => prev.map(m =>
-                        m.id === assistantId
-                            ? {
-                                ...m,
-                                steps: (m.steps ?? []).filter(
-                                    x => x.type !== 'notice'
-                                ),
-                            }
-                            : m
-                    ));
-                },
+                () => undefined,
                 handlers.handleError,
                 fileIds,
                 invokedSkill ? { invokedSkill } : undefined,
@@ -1034,8 +993,8 @@ export const useStreamChat = ({
     ) => {
         // A turn that reloaded before producing anything has no bubble at all —
         // jobsToMessageProps omits an assistant message with no text and no
-        // steps — so make sure there is somewhere for the replay, or the notice,
-        // to land. An existing bubble is left exactly as the history read
+        // steps — so make sure there is somewhere for the replay to land.
+        // An existing bubble is left exactly as the history read
         // rendered it.
         setMessages(prev => prev.some(m => m.id === assistantMessageId)
             ? prev
@@ -1066,17 +1025,19 @@ export const useStreamChat = ({
         // front meant an expired, stalled or superseded resume erased a
         // transcript it then had nothing to replace with. Deferring it to the
         // first frame makes the erasure conditional on the replay actually
-        // arriving.
+        // arriving. A first frame that ``continues_history`` is no replay: the
+        // stream was deleted while the turn waited on the user, and the
+        // history-built steps are all there is of what came before.
         let cleared = false;
         const clearOnFirstFrame = (event: StreamEvent) => {
-            if (!cleared) {
-                cleared = true;
+            if (!cleared && !event.data?.continues_history) {
                 setMessages(prev => prev.map(m =>
                     m.id === assistantMessageId
                         ? { ...m, content: '', steps: [] }
                         : m
                 ));
             }
+            cleared = true;
             handlers.handleEvent(event);
         };
 
@@ -1302,15 +1263,9 @@ export const useStreamChat = ({
         } catch (error) {
             console.error('[useStreamChat] submitting the approval failed', error);
             setMessages(prev =>
-                prev.map(m => {
-                    if (!m.steps) return m;
-                    const steps = m.steps.map(s =>
-                        s.type === 'confirm-request' && s.toolCallId === approvalUuid
-                            ? { ...s, confirmStatus: 'pending' as const }
-                            : s
-                    );
-                    return { ...m, steps };
-                })
+                prev.map(m => (m.steps
+                    ? { ...m, steps: setConfirmStatus(m.steps, approvalUuid, 'pending') }
+                    : m))
             );
         }
     }, [client, setApprovalStatus]);
