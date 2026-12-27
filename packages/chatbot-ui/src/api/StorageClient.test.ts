@@ -474,13 +474,11 @@ describe('normalizeConversationFile', () => {
 // --- Saved and not saved (2026-10-14) -----------------------------------------
 
 const TURN = '44444444-4444-4444-8444-444444444444';
-const SUB_JOB = '55555555-5555-4555-8555-555555555555';
 
 function wireBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
         uuid: '66666666-6666-4666-8666-666666666666',
         job_uuid: TURN,
-        turn_job_uuid: TURN,
         conversation_uuid: CONVERSATION,
         conversation_title: 'Inspection trends',
         language: 'chart',
@@ -509,7 +507,7 @@ describe('listConversationFiles — files and blocks', () => {
                 ],
                 blocks: [
                     wireBlock({ saved: true, artifact_uuids: ['art'] }),
-                    wireBlock({ uuid: 'sub', job_uuid: SUB_JOB, language: 'gauge', kind: null, block_key: 'zz', title: null, position: 1 }),
+                    wireBlock({ uuid: 'gauge', language: 'gauge', kind: null, block_key: 'zz', title: null, position: 1 }),
                     { uuid: 'broken' },
                 ],
             },
@@ -529,7 +527,6 @@ describe('listConversationFiles — files and blocks', () => {
         expect(blocks[0]).toEqual({
             uuid: '66666666-6666-4666-8666-666666666666',
             job_uuid: TURN,
-            turn_job_uuid: TURN,
             conversation_uuid: CONVERSATION,
             conversation_title: 'Inspection trends',
             language: 'chart',
@@ -541,8 +538,8 @@ describe('listConversationFiles — files and blocks', () => {
             saved: true,
             artifact_uuids: ['art'],
         });
-        // A sub-agent's block: its own job, its turn's; a language that is no kind has none.
-        expect(blocks[1]).toMatchObject({ job_uuid: SUB_JOB, turn_job_uuid: TURN, kind: null, title: null, position: 1 });
+        // A language that is no kind has none.
+        expect(blocks[1]).toMatchObject({ job_uuid: TURN, kind: null, title: null, position: 1 });
     });
 
     it('reads a conversation without blocks, from a platform before them, as having none', async () => {
@@ -593,7 +590,7 @@ describe('listArtifactEntries', () => {
             ['file:gen', 'file', false, 'file'],
         ]);
         expect(result.items[0].file).toMatchObject({ attachment_uuid: 'art', download_url: `${BASE}/jobs/${JOB}/files/art` });
-        expect(result.items[1]).toMatchObject({ job_uuid: TURN, file: null, block: { uuid: block.uuid, turn_job_uuid: TURN } });
+        expect(result.items[1]).toMatchObject({ job_uuid: TURN, file: null, block: { uuid: block.uuid, job_uuid: TURN } });
         expect(result.items[2].file).toMatchObject({ source: 'generated', saved: false });
     });
 
@@ -666,7 +663,7 @@ describe('getBlock', () => {
         const block = await client().getBlock('66666666-6666-4666-8666-666666666666');
 
         expect(lastCall()[0]).toBe(`${BASE}/blocks/66666666-6666-4666-8666-666666666666`);
-        expect(block).toMatchObject({ turn_job_uuid: TURN, language: 'chart', block_key: '1abc2de' });
+        expect(block).toMatchObject({ job_uuid: TURN, language: 'chart', block_key: '1abc2de' });
         // As the renderer reads a body: `\n` line endings.
         expect(block.source).toBe('{"type":"line",\n"title":"Scores"}');
     });
@@ -752,9 +749,9 @@ describe('saveFile — a drawn block saved as an artifact', () => {
 describe('normalizeBlockRecord and normalizeArtifactEntry', () => {
     const url = (job: string, id: string) => `${job}/${id}`;
 
-    it("takes a block without a turn as its job's own, and drops one without its identity", () => {
+    it('reads a block that says no more than what it is, and drops one without its identity', () => {
         expect(normalizeBlockRecord({ uuid: 'b', job_uuid: 'j', language: 'table', block_key: 'k' }))
-            .toMatchObject({ job_uuid: 'j', turn_job_uuid: 'j', kind: 'table', saved: false, artifact_uuids: [], title: null });
+            .toMatchObject({ job_uuid: 'j', kind: 'table', saved: false, artifact_uuids: [], title: null });
         expect(normalizeBlockRecord({ uuid: 'b', job_uuid: 'j', language: 'chart' })).toBeNull();
         expect(normalizeBlockRecord({ uuid: 'b', block_key: 'k', language: 'chart' })).toBeNull();
         expect(normalizeBlockRecord(null)).toBeNull();

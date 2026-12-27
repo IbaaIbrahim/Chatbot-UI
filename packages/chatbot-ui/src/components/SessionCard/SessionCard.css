@@ -1,0 +1,245 @@
+/* The card of a call that works through another session, the line that says what
+   another chat wrote, and the bar above a session that is opened. */
+
+.cb-session-card {
+    --cb-session-mark-size: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-2);
+    max-width: 560px;
+    box-sizing: border-box;
+    margin-block: var(--cb-space-2) var(--cb-space-3);
+    padding: var(--cb-space-3);
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: var(--cb-radius-lg);
+    background: var(--cb-surface-raised);
+    color: var(--cb-text-primary);
+    font-size: var(--cb-text-sm);
+}
+
+.cb-session-card.is-waiting {
+    border-color: var(--cb-accent-strong);
+}
+
+/* In a narrow chat the buttons go under the title. */
+.cb-session-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: var(--cb-space-1) var(--cb-space-2);
+}
+
+.cb-session-card-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--cb-session-mark-size);
+    height: 1.4em;
+}
+
+.cb-session-card-mark i {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--cb-radius-full);
+    background: var(--cb-text-tertiary);
+}
+
+.cb-session-card.is-done .cb-session-card-mark i {
+    background: var(--cb-status-success);
+}
+
+.cb-session-card.is-failed .cb-session-card-mark i {
+    background: var(--cb-status-failed);
+}
+
+.cb-session-card.is-waiting .cb-session-card-mark i {
+    background: var(--cb-accent-strong);
+}
+
+.cb-session-card-text {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+/* Under the title, not under its mark. */
+.cb-session-card-did,
+.cb-session-card-error {
+    margin-inline-start: calc(var(--cb-session-mark-size) + var(--cb-space-2));
+}
+
+.cb-session-card-title {
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.cb-session-card-state,
+.cb-session-card-did,
+.cb-session-card-under {
+    color: var(--cb-text-secondary);
+    font-size: var(--cb-text-xs);
+    line-height: 1.5;
+}
+
+.cb-session-card.is-failed .cb-session-card-state,
+.cb-session-card-error {
+    color: var(--cb-status-failed);
+}
+
+.cb-session-card-error {
+    font-size: var(--cb-text-xs);
+}
+
+.cb-session-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--cb-space-1);
+}
+
+:root .cb-session-card-actions button,
+:root .cb-session-card-toggle,
+:root .cb-session-bar-back,
+:root .cb-session-bar-keep {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px var(--cb-space-2);
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: var(--cb-radius-md);
+    background: transparent;
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: var(--cb-transition-state);
+}
+
+:root .cb-session-card-toggle,
+:root .cb-session-bar-back {
+    border-color: transparent;
+    padding-inline: 0;
+}
+
+:root .cb-session-card-toggle {
+    align-self: flex-start;
+}
+
+:root .cb-session-card-actions button:hover:not(:disabled),
+:root .cb-session-card-toggle:hover,
+:root .cb-session-bar-back:hover,
+:root .cb-session-bar-keep:hover,
+:root button.cb-session-message-from:hover {
+    color: var(--cb-text-primary);
+}
+
+:root .cb-session-card-actions button:hover:not(:disabled),
+:root .cb-session-bar-keep:hover {
+    background: var(--cb-surface-hover);
+}
+
+:root .cb-session-card-actions button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+:root .cb-session-card-actions button:focus-visible,
+:root .cb-session-card-toggle:focus-visible,
+:root .cb-session-bar-back:focus-visible,
+:root .cb-session-bar-keep:focus-visible,
+:root button.cb-session-message-from:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
+.cb-session-card-note {
+    margin: 0;
+}
+
+/* Inside the card already: no frame and margins of their own. */
+.cb-session-card .cb-confirm-buttons,
+.cb-session-card .cb-confirm-status {
+    margin: var(--cb-space-1) 0 0;
+    background: var(--cb-bg-primary);
+}
+
+.cb-session-card .cb-call-files {
+    margin-block: 0;
+}
+
+.cb-session-card-answer {
+    padding-top: var(--cb-space-2);
+    border-top: 1px solid var(--cb-border-subtle);
+    color: var(--cb-text-secondary);
+}
+
+/* --- What another chat wrote ---------------------------------------------- */
+
+.cb-session-message {
+    margin-block: var(--cb-space-3);
+    padding: var(--cb-space-2) var(--cb-space-3);
+    border-inline-start: 3px solid var(--cb-border-strong);
+    color: var(--cb-text-secondary);
+    font-size: var(--cb-text-sm);
+}
+
+:root .cb-session-message-from {
+    display: block;
+    padding: 0;
+    margin-bottom: var(--cb-space-1);
+    border: 0;
+    background: none;
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    font-weight: 600;
+    text-align: start;
+}
+
+:root button.cb-session-message-from {
+    cursor: pointer;
+}
+
+.cb-session-message-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cb-space-1) var(--cb-space-3);
+    margin: var(--cb-space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--cb-text-xs);
+}
+
+/* --- Above an opened session ---------------------------------------------- */
+
+.cb-session-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cb-space-3);
+    padding: var(--cb-space-1) var(--cb-space-4);
+    border-bottom: 1px solid var(--cb-border-subtle);
+}
+
+.cb-session-bar-back span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-session-bar-back svg,
+.cb-session-bar-keep {
+    flex: none;
+}
+
+.cb-session-bar-keep {
+    margin-inline-start: auto;
+}
+
+[dir='rtl'] .cb-session-bar-back svg {
+    transform: scaleX(-1);
+}

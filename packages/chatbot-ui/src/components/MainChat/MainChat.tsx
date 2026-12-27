@@ -4,7 +4,10 @@ import { MessageBubble } from '../MessageBubble/MessageBubble';
 import { WorkingIndicator } from '../WorkingIndicator/WorkingIndicator';
 import { WelcomeScreen } from '../WelcomeScreen/WelcomeScreen';
 import { QuestionnaireForm } from '../Questionnaire/QuestionnaireForm';
-import { hasOpenConfirm } from '../../hooks/subAgentSteps';
+import { SessionBar } from '../SessionCard/SessionBar';
+import { SessionMessageNote } from '../SessionCard/SessionMessageNote';
+import { waitsOnSessionsForUser } from '../../common/sessionCard';
+import { hasOpenConfirm } from '../../hooks/messageSteps';
 import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 
 const { useState, useRef, useLayoutEffect, useCallback } = React;
@@ -38,6 +41,7 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
     const registeredTools = useChatState(s => s.registeredTools);
     const pendingQuestions = useChatState(s => s.pendingQuestions);
     const staleClientCall = useChatState(s => s.staleClientCall);
+    const sessions = useChatState(s => s.sessions);
     const actions = useChatActions();
     const labels = useLabels();
     const icons = useIcons();
@@ -138,17 +142,23 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
     const lastMessage = messages[messages.length - 1];
     // For as long as the turn runs, its answer half written included, but not
     // while it waits for the user: nothing is being worked on then.
-    const isWaitingForUser = Boolean(pendingQuestions) || hasOpenConfirm(lastMessage?.steps);
+    const isWaitingForUser = Boolean(pendingQuestions)
+        || hasOpenConfirm(lastMessage?.steps)
+        || waitsOnSessionsForUser(lastMessage?.steps, sessions);
     const showWorking = isBusy && !isWaitingForUser;
 
     return (
         <div className={`cb-main-chat ${className}`} style={style}>
+            <SessionBar />
             <div className="cb-messages-area">
                 <div className="cb-scroll-view" ref={scrollRef} onScroll={handleScroll}>
                     <div ref={contentRef}>
                         {hasMessages ? (
                             <>
                                 {messages.map((message, index) => {
+                                    if (message.sessionMessage) {
+                                        return <SessionMessageNote key={message.id} message={message.sessionMessage} />;
+                                    }
                                     if (message.role !== 'assistant') {
                                         return <MessageBubble key={message.id} {...message} shouldAnimate={false} />;
                                     }

@@ -198,9 +198,19 @@
 }
 
 /* The title gives way to the row's actions instead of pushing them out. */
-.cb-conversation-item .cb-conversation-title {
+.cb-conversation-names {
     flex: 1;
     min-width: 0;
+}
+
+/* Under a session's title: the chat that started it. */
+.cb-conversation-origin {
+    overflow: hidden;
+    color: var(--cb-text-tertiary);
+    font-size: 11px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* --- Row actions: the "more" button and its menu --------------------------- */

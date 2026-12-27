@@ -161,16 +161,6 @@ describe('the files of a call', () => {
         expect(requests).toHaveLength(1);
     });
 
-    it("draws a sub-agent's image once, whether its steps are open or not", async () => {
-        const agent: MessageStep = { id: 'a1', type: 'sub-agent', agentName: 'Artist', toolStatus: 'completed', subSteps: [call('c1', entry('lake'))] };
-        const page = await render([agent, answer]);
-        expect(images()).toHaveLength(1);
-
-        await act(async () => page.querySelector<HTMLButtonElement>('.cb-sub-agent-header')!.click());
-        expect(page.querySelector('.cb-sub-agent-body .cb-modern-tool-call')).not.toBeNull();
-        expect(images()).toHaveLength(1);
-    });
-
     it('keeps the image as it is while the turn goes on, and its section live', async () => {
         const made = call('c1', entry('lake'));
         const page = await render([made], { isTurnComplete: false });

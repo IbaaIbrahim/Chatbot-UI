@@ -317,7 +317,7 @@ export interface ComposerConfig {
     usage?: boolean;
     /**
      * The breakdown card the usage indicator opens on click — context window,
-     * this turn, sub-agents, the whole conversation. `false` leaves the ring and
+     * this turn, its sessions, the whole conversation. `false` leaves the ring and
      * the total credits, with nothing to open. On by default.
      */
     usageDetails?: boolean;

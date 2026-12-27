@@ -8,14 +8,15 @@ import { describeMetaTool, isMetaTool } from '../../common/metaTools';
 import { describeLatestActivity, groupActivity, isStepRunning, summarizeActivity, type ActivityLine } from '../../common/activity';
 import { withCallFiles } from '../../common/callFiles';
 import { ConfirmButtons, ConfirmStatus } from '../ConfirmButtons/ConfirmButtons';
-import type { ContextFigures, RunUsage, TreeFigures, UsageFigures } from '../../api/types';
+import type { ContextFigures, SessionMessage, TreeFigures, UsageFigures } from '../../api/types';
 import { AuthenticatedImage } from '../AuthenticatedImage/AuthenticatedImage';
 import { BlinkingIndicator } from '../BlinkingIndicator/BlinkingIndicator';
 import { MessageActions } from '../MessageActions/MessageActions';
 import { BranchNavigator } from '../BranchNavigator/BranchNavigator';
 import { CallFiles } from '../CallFiles/CallFiles';
+import { SessionCard } from '../SessionCard/SessionCard';
 import { useChatFormat, useChatLanguage, useLabels, useMarkdownConfig, useStorageClient } from '../../store/hooks';
-import { formatLabel, type ChatLabels } from '../../common/labels';
+import type { ChatLabels } from '../../common/labels';
 import type { ChatFormat } from '../../common/i18n';
 import { toPlainText } from '../../common/markdownBlocks';
 import { MarkdownContent } from '../MarkdownContent/MarkdownContent';
@@ -34,7 +35,8 @@ import { estimateDirection } from '../../common/direction';
 // package has always exported `Attachment` from.
 export type { Attachment } from '../AttachmentViewer/AttachmentViewer';
 
-export type MessageStepType = 'text' | 'thinking' | 'tool-call' | 'confirm-request' | 'sub-agent' | 'error' | 'notice';
+/** `session` is a call that works through another session: its card, from the same tool fields as a `tool-call`. */
+export type MessageStepType = 'text' | 'thinking' | 'tool-call' | 'session' | 'confirm-request' | 'error' | 'notice';
 
 /**
  * What a {@link LocalizedText} is written with: the chat's labels and locale
@@ -86,15 +88,6 @@ export interface MessageStep {
     localizedConfirmDescription?: LocalizedText;
     confirmStatus?: ConfirmStatus;
     /**
-     * Sub-agent fields. A ``sub-agent`` step is one agent's whole run rendered
-     * inside another's turn: `subSteps` are the child's own steps, in its own
-     * order, and `content` is its answer. Collapsed by default — the user asked
-     * one agent a question and should see one answer, with the working
-     * available rather than in the way.
-     */
-    agentName?: string;
-    subSteps?: MessageStep[];
-    /**
      * Error and notice fields.
      *
      * An ``error`` step is a failure the user can act on, rendered as its own
@@ -140,17 +133,15 @@ export interface MessageProps {
     onConfirm?: (toolCallId: string) => void;
     onReject?: (toolCallId: string) => void;
     /**
-     * Render the steps without the avatar and sender name. Used when this
-     * bubble is nested inside another — a sub-agent's run inside the turn that
-     * started it — where the surrounding block already says who is speaking.
-     * The step rendering itself is identical, which is the point: there is one
-     * renderer, not one per nesting level.
+     * What another chat wrote here (since 6.0): a `system` message, whose
+     * `content` is its text. `MainChat` draws it as that chat's, never as the
+     * user's own words.
      */
-    embedded?: boolean;
+    sessionMessage?: SessionMessage | null;
     /**
-     * Who produced this message. Defaults to `labels.assistantName`. A
-     * conversation can change hands (a handoff), so the label is per message
-     * rather than a constant.
+     * Who produced this message. Defaults to `labels.assistantName`. Each turn
+     * runs as an agent of its own choice, so the label is per message rather
+     * than a constant.
      */
     senderName?: string;
     /**
@@ -191,14 +182,6 @@ export interface MessageProps {
     usage?: UsageFigures | null;
     context?: ContextFigures | null;
     tree?: TreeFigures | null;
-    /**
-     * The sub-agents this turn started, keyed by their job uuid, each with its
-     * own run meter. A turn that delegated costs the root run *plus* these:
-     * showing the root run alone read "3 credits" on a turn whose tree had
-     * spent 22 (2026-09-05). Filled by the sub-agents' own ``usage`` events
-     * live, and from the nested ``sub_agent_jobs`` on a history load.
-     */
-    subAgentRuns?: Record<string, RunUsage>;
     /** The orchestrator reported the prompt at 90% or more of the window. */
     contextPressure?: boolean;
     isWaitingForDeltas?: boolean; // Show blinking indicator when waiting for deltas
@@ -289,27 +272,7 @@ const AttachmentList: React.FC<{ attachments: Attachment[] }> = ({ attachments }
     </div>
 );
 
-/**
- * What the bubble is given from inside the library, beyond the public props.
- * A nested bubble — one sub-agent's steps — knows its own run's state from
- * `isTurnComplete`; this says whether the turn around it is still in flight,
- * which outlives the sub-agent's run.
- */
-interface MessageBubbleViewProps extends MessageProps {
-    enclosingTurnInFlight?: boolean;
-}
-
-/**
- * The turn this bubble's steps belong to is still in flight: this bubble's
- * own run, or — for a nested bubble — the turn that contains it. What a rich
- * block is told as `streaming`: a reference to one of the turn's steps may not
- * have a result yet.
- */
-function isTurnInFlight(props: MessageBubbleViewProps): boolean {
-    return props.isTurnComplete === false || Boolean(props.enclosingTurnInFlight);
-}
-
-const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
+const MessageBubbleView: React.FC<MessageProps> = (props) => {
     const { role, steps, shouldAnimate = true } = props;
     const labels = useLabels();
     const localize = useLocalizeContext(props.tools);
@@ -320,7 +283,9 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
     // stays as they wrote it — a fence they pasted is code, and "Copy" gives
     // their own text back (design §3.4; review of 2026-10-14).
     const drawsBlocks = role === 'assistant';
-    const turnInFlight = isTurnInFlight(props);
+    // What a rich block is told as `streaming`: a reference to one of the turn's
+    // steps may not have a result yet.
+    const turnInFlight = props.isTurnComplete === false;
 
     const [isEditing, setIsEditing] = useState(false);
     const [editText, setEditText] = useState('');
@@ -433,36 +398,30 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
         // useStreamChat.updateAssistantContent) and persisted text arrives as
         // ``'text'`` steps via ``mapSteps`` in useConversations.ts, so the
         // natural ``steps`` array is the source of truth for ordering.
-        // Every step is shown, a repeated call and a sub-agent's earlier attempt
-        // included. Until 4.0 a `showLastOnly` option (on by default for one
-        // slug) hid all but the last call of a tool, and with it whole sub-agent
-        // runs — the work, and what it cost, vanished from the transcript. Each
-        // action is bound to its own step_uuid, so several cannot be confused.
+        // Every step is shown, a repeated call included. Until 4.0 a
+        // `showLastOnly` option (on by default for one slug) hid all but the last
+        // call of a tool — the work, and what it cost, vanished from the
+        // transcript. Each action is bound to its own step_uuid, so several
+        // cannot be confused.
         //
-        // Runs of thinking, tool calls and sub-agents are drawn as one activity
-        // section each (common/activity.ts): the working between two pieces of
-        // the answer is one row, not one row per step.
+        // Runs of thinking and tool calls are drawn as one activity section each
+        // (common/activity.ts): the working between two pieces of the answer is
+        // one row, not one row per step.
         const activityItems = groupActivity(steps);
-
-        // Both collected at this level only. A nested bubble renders the steps of
-        // one sub-agent and knows nothing of the turn, so letting it draw its own
-        // would put the same file or control on screen once per nesting level.
-        const groupedRenderItems = props.embedded || !storage
-            ? activityItems
-            : withCallFiles(activityItems, (job, attachment) => storage.fileDownloadUrl(job, attachment));
-        const hoistedActions = props.embedded
-            ? []
-            : collectHoistedActions(steps, props, props.isTurnComplete !== false, labels);
+        const groupedRenderItems = storage
+            ? withCallFiles(activityItems, (job, attachment) => storage.fileDownloadUrl(job, attachment))
+            : activityItems;
+        const hoistedActions = collectHoistedActions(steps, props, props.isTurnComplete !== false, labels);
 
         return (
             <div
                 ref={bubbleRef}
                 className={`cb-message-row ${role === 'user' ? 'cb-row-user' : 'cb-row-assistant'}`}
                 // What the files panel's "Show in chat" falls back to for a
-                // block not drawn (in a collapsed sub-agent run).
-                data-message-id={props.embedded ? undefined : props.id}
+                // block not drawn.
+                data-message-id={props.id}
             >
-                {role === 'assistant' && !props.embedded && (
+                {role === 'assistant' && (
                     <div className="cb-avatar-container">
                         <div className="cb-avatar-assistant">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 0 1 10 10c0 5.524-4.476 10-10 10S2 17.524 2 12 6.476 2 12 2z" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><line x1="9" y1="9" x2="9.01" y2="9" /><line x1="15" y1="9" x2="15.01" y2="9" /></svg>
@@ -471,7 +430,7 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                 )}
 
                 <div className="cb-message-content-wrapper" style={{ width: '100%', position: 'relative' }}>
-                    {role === 'user' || props.embedded ? null : <div className="cb-sender-name cb-bidi" dir="auto">{props.senderName || labels.assistantName}</div>}
+                    {role === 'user' ? null : <div className="cb-sender-name cb-bidi" dir="auto">{props.senderName || labels.assistantName}</div>}
 
                     {props.branchPoint && props.branchCount && props.branchCount > 1 && (
                         <BranchNavigator
@@ -566,14 +525,13 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                                     );
                                 }
 
-                                if (step.type === 'sub-agent') {
+                                if (step.type === 'session') {
                                     return (
-                                        <SubAgentBlock
+                                        <SessionCard
                                             key={step.id}
                                             step={step}
-                                            handlers={props}
-                                            jobUuid={props.jobUuid ?? null}
-                                            turnInFlight={turnInFlight}
+                                            toolName={nameTool}
+                                            isTurnOver={!turnInFlight}
                                         />
                                     );
                                 }
@@ -635,9 +593,8 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
                                                 onComplete={isLast ? props.onAnimationComplete : undefined}
                                                 // Only the last text of a live run can still be
                                                 // arriving; every earlier one ended when a step
-                                                // came after it. A nested bubble's run is its
-                                                // sub-agent's: `isTurnComplete` is `!isRunning`.
-                                                streaming={props.isTurnComplete === false && isLast}
+                                                // came after it.
+                                                streaming={turnInFlight && isLast}
                                                 turnInFlight={turnInFlight}
                                                 messageId={props.id}
                                                 jobUuid={props.jobUuid ?? null}
@@ -721,20 +678,8 @@ const MessageBubbleView: React.FC<MessageBubbleViewProps> = (props) => {
  * Memoised: a streamed token changes only the last message, so in a long
  * thread every earlier bubble — handed the same props — skips re-rendering.
  */
-const MemoMessageBubble = React.memo(MessageBubbleView);
+export const MessageBubble: React.NamedExoticComponent<MessageProps> = React.memo(MessageBubbleView);
 
-/** Typed with the public props only: `enclosingTurnInFlight` is the library's own. */
-export const MessageBubble: React.NamedExoticComponent<MessageProps> = MemoMessageBubble;
-
-// Collapsible Thinking Block
-/**
- * One agent's run, rendered inside the turn of the agent that started it.
- *
- * Collapsed by default and labelled with the agent's name: the user addressed
- * one agent, and a specialist's tool calls are working, not conversation. The
- * header stays visible either way so it is never a surprise that another agent
- * was involved.
- */
 /** Everything needed to render one step's action control, or nothing. */
 interface ResolvedStepAction {
     step: MessageStep;
@@ -818,13 +763,9 @@ function resolveStepAction(
 }
 
 /**
- * Every completed action in this turn that asked to be hoisted, in depth-first
- * order.
- *
- * Recurses into sub-agent blocks, which is the whole point: a tool a sub-agent
- * called renders inside a block that is collapsed by default, so its control is
- * unreachable where it sits. Collecting here and rendering at turn level is what
- * puts it in front of the user.
+ * Every completed action in this turn that asked to be hoisted, in order: a call's
+ * row is inside a section that is collapsed by default, so its control may be out
+ * of reach where it sits.
  */
 function collectHoistedActions(
     steps: MessageStep[],
@@ -832,155 +773,12 @@ function collectHoistedActions(
     isTurnComplete: boolean,
     labels: ActionLabels,
 ): ResolvedStepAction[] {
-    const found: ResolvedStepAction[] = [];
-
-    function collect(list: MessageStep[]) {
-        for (const step of list) {
-            if (step.subSteps && step.subSteps.length > 0) {
-                collect(step.subSteps);
-            }
-            if (step.toolStatus !== 'completed') continue;
-            const resolved = resolveStepAction(step, handlers, labels);
-            if (!resolved || resolved.placement === 'step') continue;
-            if (resolved.placement === 'turn-end' && !isTurnComplete) continue;
-
-            found.push(resolved);
-        }
-    }
-
-    collect(steps);
-    return found;
+    return steps.flatMap(step => {
+        const resolved = step.toolStatus === 'completed' ? resolveStepAction(step, handlers, labels) : null;
+        if (!resolved || resolved.placement === 'step') return [];
+        return resolved.placement === 'turn-end' && !isTurnComplete ? [] : [resolved];
+    });
 }
-
-const SubAgentBlock = ({
-    step,
-    handlers,
-    jobUuid = null,
-    turnInFlight = false,
-}: {
-    step: MessageStep;
-    handlers: Pick<MessageProps, 'tools'>;
-    /** The turn's job, for the blocks in the sub-agent's answer. */
-    jobUuid?: string | null;
-    /**
-     * The turn that started the sub-agent is still in flight. It outlives
-     * the sub-agent's own run, and a block in its answer is told so.
-     */
-    turnInFlight?: boolean;
-}) => {
-    const format = useChatFormat();
-    const { labels } = format;
-    const [isOpen, setIsOpen] = useState(false);
-    const isRunning = step.toolStatus === 'running';
-    const failed = step.toolStatus === 'failed';
-    const subSteps = step.subSteps ?? [];
-    const subStepCount = subSteps.length;
-
-    const state = isRunning ? 'running' : failed ? 'failed' : 'completed';
-
-    // What the sub-agent actually did, for the collapsed header.
-    //
-    // A delegated agent is not answering the user — the agent that delegated to
-    // it is — so surfacing its prose here would put a second voice in the
-    // transcript and read as the reply. Naming the tools it ran says what
-    // happened without pretending to be the answer, and its own words stay
-    // inside the disclosure for anyone who wants them.
-    const nameTool = useToolNamer(handlers.tools);
-    const toolsUsed = React.useMemo(() => {
-        const names = new Set<string>();
-        const walk = (list: MessageStep[]) => {
-            for (const child of list) {
-                if (child.type === 'tool-call') {
-                    const slug = child.toolSlug || child.toolName;
-                    if (slug) {
-                        names.add(nameTool(slug, child.toolName));
-                    }
-                }
-                if (child.subSteps) walk(child.subSteps);
-            }
-        };
-        walk(step.subSteps ?? []);
-        return [...names];
-    }, [step.subSteps, nameTool]);
-
-    const summary = toolsUsed.length > 0
-        ? format.list(toolsUsed)
-        : format.plural(labels.steps, subStepCount);
-    const agentName = step.agentName || labels.subAgentName;
-    // Anything to reveal at all — steps, or the agent's own account of its work.
-    const hasDetail = subStepCount > 0 || Boolean(step.content);
-
-    return (
-        <div className={`cb-step-sub-agent is-${state}`}>
-            <button
-                type="button"
-                className="cb-sub-agent-header"
-                onClick={() => setIsOpen(!isOpen)}
-                aria-expanded={isOpen}
-            >
-                {isRunning ? (
-                    <span className="cb-sub-agent-spinner" />
-                ) : (
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M12 2a10 10 0 0 1 10 10c0 5.524-4.476 10-10 10S2 17.524 2 12 6.476 2 12 2z" />
-                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                    </svg>
-                )}
-
-                <span className="cb-sub-agent-name cb-bidi" dir="auto">
-                    {failed ? formatLabel(labels.subAgentFailed, { name: agentName }) : agentName}
-                    {!isRunning && !failed && (
-                        <span className="cb-sub-agent-summary"> · {summary}</span>
-                    )}
-                </span>
-
-                {hasDetail && (
-                    <span className="cb-sub-agent-count">
-                        {isOpen ? labels.hide : labels.show}
-                    </span>
-                )}
-            </button>
-
-            {isOpen && (subSteps.length > 0 || step.content) && (
-                <div className="cb-sub-agent-body">
-                    <MemoMessageBubble
-                        id={`${step.id}-inner`}
-                        role="assistant"
-                        steps={subSteps}
-                        shouldAnimate={false}
-                        jobUuid={jobUuid}
-                        embedded
-                        // The nested bubble's run is the sub-agent's: while it
-                        // runs, its last text may still be arriving, and a fence
-                        // in it is a skeleton until it closes. Without this the
-                        // bubble took its run for finished and handed the host
-                        // every prefix of a streaming spec, remounting the block
-                        // per token (review of 2026-10-14).
-                        isTurnComplete={!isRunning}
-                        enclosingTurnInFlight={turnInFlight}
-                        // Forwarded so a nested step can render its own control
-                        // when its placement is `'step'`. Without this a tool a
-                        // sub-agent called had no button at all, at any depth.
-                        tools={handlers.tools}
-                    />
-
-                    {step.content && (
-                        <div className="cb-sub-agent-result">
-                            <TypewriterText
-                                content={step.content}
-                                shouldAnimate={false}
-                                streaming={isRunning}
-                                turnInFlight={isRunning || turnInFlight}
-                                messageId={`${step.id}-result`}
-                                jobUuid={jobUuid}
-                            />
-                        </div>
-                    )}
-                </div>
-            )}
-        </div>
-    );
-};
 
 /**
  * How this chat names a tool when drawing it: the host's `tools` entry by
@@ -1198,13 +996,13 @@ const ModernToolCallRow: React.FC<ModernToolCallRowProps> = ({ step, props, defa
 };
 
 /**
- * A run of thinking, tool calls and sub-agent runs, as one collapsible row.
+ * A run of thinking and tool calls, as one collapsible row.
  *
  * Closed by default. While the run is live its header is the newest step in
  * words, with a spinner; once done, a count of what happened. Opened, every
  * step renders exactly as it would on its own. See common/activity.ts.
  */
-const ActivityGroup: React.FC<{ steps: MessageStep[]; props: MessageBubbleViewProps; live: boolean }> = ({ steps, props, live }) => {
+const ActivityGroup: React.FC<{ steps: MessageStep[]; props: MessageProps; live: boolean }> = ({ steps, props, live }) => {
     const labels = useLabels();
     const language = useChatLanguage();
     const [open, setOpen] = useState(false);
@@ -1257,21 +1055,9 @@ const ActivityGroup: React.FC<{ steps: MessageStep[]; props: MessageBubbleViewPr
 
             {open && (
                 <div className="cb-activity-items">
-                    {steps.map(step => {
-                        if (step.type === 'thinking') return <ThinkingBlock key={step.id} step={step} />;
-                        if (step.type === 'sub-agent') {
-                            return (
-                                <SubAgentBlock
-                                    key={step.id}
-                                    step={step}
-                                    handlers={props}
-                                    jobUuid={props.jobUuid ?? null}
-                                    turnInFlight={isTurnInFlight(props)}
-                                />
-                            );
-                        }
-                        return <ModernToolCallRow key={step.id} step={step} props={props} />;
-                    })}
+                    {steps.map(step => (step.type === 'thinking'
+                        ? <ThinkingBlock key={step.id} step={step} />
+                        : <ModernToolCallRow key={step.id} step={step} props={props} />))}
                 </div>
             )}
         </div>
@@ -1428,8 +1214,7 @@ const TypewriterText = ({
         // not what the typewriter has shown of it, so it does not turn midway.
         <div className="cb-markdown-content" dir={estimateDirection(content)}>
             {/* One renderer for every markdown path, so a host's blocks draw
-                wherever an answer appears: here, a sub-agent's result, and the
-                legacy bubble below. */}
+                wherever an answer appears: here, and the legacy bubble below. */}
             <MarkdownContent
                 content={displayContent}
                 // A typewriter still revealing its text is still "arriving".

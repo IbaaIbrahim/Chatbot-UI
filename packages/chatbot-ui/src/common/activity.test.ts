@@ -65,10 +65,11 @@ describe('groupActivity', () => {
         expect(groupActivity(steps).map(item => item.type)).toEqual(['activity', 'single', 'activity']);
     });
 
-    it('counts a sub-agent run as activity', () => {
-        const agent: MessageStep = { id: 'sa', type: 'sub-agent', agentName: 'Checklist Builder', toolStatus: 'completed' };
+    it("leaves a session's card in view, between the sections around it", () => {
+        const session: MessageStep = { id: 's', type: 'session', toolSlug: 'start_session', toolStatus: 'running' };
 
-        expect(groupActivity([thought(), agent]).map(item => item.type)).toEqual(['activity']);
+        expect(groupActivity([thought(), call('a'), session, call('b')]).map(item => item.type))
+            .toEqual(['activity', 'single', 'single']);
     });
 });
 
@@ -111,12 +112,10 @@ describe('summarizeActivity', () => {
             .toBe('Thought once · read a file · 1 failed');
     });
 
-    it('names sub-agents and says how many steps failed', () => {
-        const agent: MessageStep = { id: 'sa', type: 'sub-agent', agentName: 'Checklist Builder', toolStatus: 'completed' };
-        const steps = [agent, call('generate_checklist', { toolStatus: 'failed' }), call('load_tool')];
+    it('says how many steps failed', () => {
+        const steps = [call('generate_checklist', { toolStatus: 'failed' }), call('load_tool')];
 
-        expect(summarizeActivity(steps, DEFAULT_LABELS))
-            .toBe('Loaded tools · ran Checklist Generator · used Checklist Builder · 1 failed');
+        expect(summarizeActivity(steps, DEFAULT_LABELS)).toBe('Loaded tools · ran Checklist Generator · 1 failed');
     });
 });
 
@@ -160,12 +159,6 @@ describe('describeLatestActivity', () => {
     it('shows the last step done while the next is awaited', () => {
         expect(describeLatestActivity([thought(), call('list_inspections')], DEFAULT_LABELS))
             .toEqual({ text: 'Ran', detail: 'List Inspections' });
-    });
-
-    it('says a sub-agent is working', () => {
-        const agent: MessageStep = { id: 'sa', type: 'sub-agent', agentName: 'Checklist Builder', toolStatus: 'running' };
-
-        expect(describeLatestActivity([thought(), agent], DEFAULT_LABELS)).toEqual({ text: 'Checklist Builder is working…' });
     });
 });
 

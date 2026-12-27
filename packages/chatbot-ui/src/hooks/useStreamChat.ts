@@ -1,12 +1,12 @@
 import * as React from 'react';
 import { StreamChatClient, StreamEvent, StreamOutcome } from '../api/StreamClient';
 import { MessageProps, MessageStep, type LocalizedText } from '../components/MessageBubble/MessageBubble';
-import { AttachedFile, ContextFigures, RunUsage, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
+import { AttachedFile, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
 import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
 import { settledToolStatus } from '../api/toolOutput';
-import { StepPath, appendStepAt, appendTextAt, patchStepAt, setConfirmStatus } from './subAgentSteps';
+import { appendText, patchStep, setConfirmStatus } from './messageSteps';
 import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
@@ -214,9 +214,8 @@ export const useStreamChat = ({
      * Which job opened each approval gate.
      *
      * The orchestrator binds an approval to one job and drops a verdict claiming
-     * another, so a gate opened inside a sub-agent can only be answered against
-     * that child. The gate's own frame is the only place that job id appears, so
-     * it is kept here from the moment the request arrives until the user answers.
+     * another, so a gate is answered against the job its frame named. Kept here
+     * from the moment the request arrives until the user answers.
      */
     const approvalJobRef = React.useRef(new Map<string, string>());
     /** Which resume is the current one, so a superseded one clears nothing. */
@@ -327,31 +326,17 @@ export const useStreamChat = ({
      * in step — a second copy would drift on the first new event type.
      *
      * The per-turn state lives in the closure rather than in a ref, so two
-     * bubbles can never share a sub-agent path map.
+     * bubbles can never share it.
      *
      * ``canRetry`` is false for a turn another tab sent: what "Retry" sends
      * again is what *this* tab sent last, which is not that turn.
      */
     const buildStreamHandlers = React.useCallback((assistantId: string, canRetry = true) => {
-        // Which block each job's events belong in. The turn's own job is not in
-        // here — an unknown job uuid means the root, which is also the correct
-        // answer for every stream that has no sub-agents in it.
-        const pathByJob = new Map<string, StepPath>();
-        const pathFor = (event: any): StepPath =>
-            pathByJob.get(event.data?.job_uuid) ?? [];
-        // Whether an event comes from a sub-agent this turn started — a
-        // delegated child *or* a handoff child. Not ``pathFor(event).length``:
-        // a handoff child shares its parent's path, but its run is still its
-        // own and its cost is still part of the turn.
-        const isSubAgentJob = (event: any): boolean =>
-            pathByJob.has(event.data?.job_uuid);
-
         // How many thinking blocks each step has already closed. A reasoning
         // model with tools thinks, calls a tool, and thinks again, so one step
         // can produce several blocks; keying only by step would merge them and
         // the second ``reasoning_complete`` would overwrite the first block's
-        // text. Lives in the closure for the same reason ``pathByJob`` does —
-        // two bubbles must not share it.
+        // text.
         const closedThinkingBlocks = new Map<string, number>();
         /**
          * The text of every thinking block already closed for a step.
@@ -382,22 +367,13 @@ export const useStreamChat = ({
          * The id of the text step this reasoning produced, so a block that
          * arrives late can be put in front of it rather than below it.
          *
-         * Mirrors the ids the two text paths mint for the same
-         * ``step_sequence`` — ``updateAssistantContent`` for the turn's own
-         * answer, ``appendTextAt`` for a sub-agent's. When the sequence is
-         * absent the answer's id is generated and unpredictable, and this
-         * simply will not match, leaving the append-at-the-end default.
+         * Mirrors the id ``updateAssistantContent`` mints for the same
+         * ``step_sequence``. When the sequence is absent the answer's id is
+         * generated and unpredictable, and this simply will not match, leaving
+         * the append-at-the-end default.
          */
-        const answerStepIdFor = (event: any): string => {
-            const seq = event.data?.step_sequence ?? '0';
-            return pathFor(event).length > 0
-                ? `sub-${event.data?.job_uuid}-step-${seq}`
-                : `step-${seq}`;
-        };
+        const answerStepIdFor = (event: any): string => `step-${event.data?.step_sequence ?? '0'}`;
 
-        // Every step mutation goes through here so routing is applied in one
-        // place: a handler that appended directly would be correct until the
-        // first sub-agent and then quietly wrong.
         const editSteps = (
             edit: (steps: MessageStep[]) => MessageStep[]
         ) => {
@@ -409,8 +385,7 @@ export const useStreamChat = ({
         };
 
         // Fields on the turn's bubble itself (the usage footer, the pressure
-        // flag) rather than on a step. Same routing rule as ``editSteps``: the
-        // turn is one message, whichever job in the tree the event came from.
+        // flag) rather than on a step.
         const patchTurn = (
             patch: Partial<MessageProps> | ((message: MessageProps) => Partial<MessageProps>)
         ) => {
@@ -422,39 +397,14 @@ export const useStreamChat = ({
             );
         };
 
-        // Record one sub-agent run's latest meter on the turn, keeping the name
-        // ``sub_agent_started`` gave it. Replace, never add: snapshots.
-        const recordSubAgentRun = (
-            jobUuid: string,
-            figures: UsageFigures,
-            agentName?: string | null,
-            context?: ContextFigures | null,
-        ) => {
-            patchTurn(m => {
-                const previous = m.subAgentRuns?.[jobUuid];
-                const run: RunUsage = {
-                    agentName: agentName ?? previous?.agentName ?? null,
-                    figures,
-                    // A terminal event carries no context; keep the last prompt's.
-                    context: context ?? previous?.context ?? null,
-                };
-                return { subAgentRuns: { ...m.subAgentRuns, [jobUuid]: run } };
-            });
-        };
-        const NO_USAGE: UsageFigures = {
-            steps: 0, input_tokens: 0, output_tokens: 0, credits_charged: 0, credits_waived: 0,
-        };
-
-        // The turn's own job, from the first frame that names one and is not
-        // a sub-agent's. It is what a host saves a file against
-        // (`MessageProps.jobUuid`, a block's `jobUuid`), and a reload reads the
-        // same uuid from history — so it is recorded once, as soon as it is
-        // known, rather than waiting for the turn to end. A handoff child is a
-        // sub-agent here: the turn stays the parent's.
+        // The turn's own job, from the first frame that names one. It is what a
+        // host saves a file against (`MessageProps.jobUuid`, a block's `jobUuid`),
+        // and a reload reads the same uuid from history — so it is recorded once,
+        // as soon as it is known, rather than waiting for the turn to end.
         let turnJobUuid: string | null = null;
         const recordTurnJob = (event: any) => {
             const jobUuid = event?.data?.job_uuid;
-            if (turnJobUuid || !jobUuid || isSubAgentJob(event)) return;
+            if (turnJobUuid || !jobUuid) return;
             turnJobUuid = String(jobUuid);
             patchTurn(m => (m.jobUuid ? {} : { jobUuid: turnJobUuid }));
         };
@@ -515,54 +465,21 @@ export const useStreamChat = ({
                 }
             }
 
-            // Handle sub_agent_started: open a block for another agent's
-            // run, and remember that its job's events belong inside it.
-            // This must be handled before anything the child emits, which
-            // is why the Orchestrator publishes it at dispatch time rather
-            // than when the child finishes.
-            if (event.type === 'sub_agent_started') {
-                const { step_uuid, child_job_uuid, agent_name, handoff } =
-                    event.data?.payload ?? {};
-                if (step_uuid && child_job_uuid) {
-                    const parentPath = pathFor(event);
-                    // A handoff child speaks to the user directly, so its
-                    // output stays at this level rather than being nested
-                    // in a block belonging to the agent that stepped aside.
-                    pathByJob.set(
-                        child_job_uuid,
-                        handoff ? parentPath : [...parentPath, step_uuid]
-                    );
-                    // The child's meter starts at zero under its name, so the
-                    // consumption card can count it before its first step settles.
-                    // No name: the meter's name is `null` and the block's empty —
-                    // each shows the label `subAgentName` in the language in force.
-                    recordSubAgentRun(child_job_uuid, NO_USAGE, agent_name || null);
-                    if (!handoff) {
-                        editSteps(steps => appendStepAt(steps, parentPath, {
-                            id: step_uuid,
-                            type: 'sub-agent',
-                            agentName: agent_name || undefined,
-                            toolStatus: 'running',
-                            subSteps: [],
-                        }));
-                    }
-                }
-            }
-
-            // Handle tool_request: add a running tool-call step.
+            // Handle tool_request: add a running tool-call step, or the card of a
+            // call that works through another session.
             if (event.type === 'tool_request') {
-                const { step_uuid, tool_slug, tool_name, tool_input } = event.data?.payload ?? {};
+                const { step_uuid, tool_slug, tool_name, tool_input, dispatch_mode } = event.data?.payload ?? {};
                 if (step_uuid && tool_slug) {
-                    editSteps(steps => appendStepAt(steps, pathFor(event), {
+                    editSteps(steps => [...steps, {
                         id: step_uuid,
-                        type: 'tool-call',
+                        type: dispatch_mode === 'session' ? 'session' : 'tool-call',
                         // The platform's name, as sent: the name shown is
                         // worked out from the slug when the row is drawn.
                         toolName: tool_name || undefined,
                         toolSlug: tool_slug,
                         toolArgs: tool_input,
                         toolStatus: 'running',
-                    }));
+                    }]);
                 }
             }
 
@@ -570,10 +487,7 @@ export const useStreamChat = ({
             if (event.type === 'tool_result') {
                 const { step_uuid, tool_output, status } = event.data?.payload ?? {};
                 if (step_uuid) {
-                    // Also the completion signal for a ``sub-agent`` block:
-                    // a delegated child answers on the same step uuid its
-                    // anchor carries, so one handler settles both.
-                    editSteps(steps => patchStepAt(steps, pathFor(event), step_uuid, {
+                    editSteps(steps => patchStep(steps, step_uuid, {
                         // 'failed' too for a completed call whose body is an
                         // error (settledToolStatus): it is not a result.
                         toolStatus: (status === 'completed'
@@ -599,7 +513,7 @@ export const useStreamChat = ({
                 console.debug('[useStreamChat] client_tool_call', { step_uuid, tool_slug, tool_input, hasHandler: Boolean(tools?.[tool_slug ?? '']) });
                 if (step_uuid && tool_slug) {
                     const isPending = tool_slug === 'ask_user_questions' || Boolean(event.data?.runs_elsewhere);
-                    editSteps(steps => appendStepAt(steps, pathFor(event), {
+                    editSteps(steps => [...steps, {
                         id: step_uuid,
                         type: 'tool-call',
                         toolName: tool_name || undefined,
@@ -607,7 +521,7 @@ export const useStreamChat = ({
                         toolArgs: tool_input,
                         toolStatus: isPending ? 'running' : 'completed',
                         ...(isPending ? {} : { toolResult: { status: 'previewed' } }),
-                    }));
+                    }]);
                 }
             }
 
@@ -628,7 +542,7 @@ export const useStreamChat = ({
                     const describe: LocalizedText = ({ format, toolName }) => describeApprovalRequest(
                         tool_slug, tool_input, dispatch_mode, format.labels, toolName(tool_slug, tool_name || undefined)
                     );
-                    editSteps(steps => appendStepAt(steps, pathFor(event), {
+                    editSteps(steps => [...steps, {
                         id: approval_uuid,
                         type: 'confirm-request',
                         toolCallId: approval_uuid,
@@ -637,7 +551,7 @@ export const useStreamChat = ({
                         confirmDescription: writeNow(describe),
                         localizedConfirmDescription: describe,
                         confirmStatus: 'pending',
-                    }));
+                    }]);
                 }
             }
 
@@ -658,28 +572,11 @@ export const useStreamChat = ({
 
             // What the step that just settled cost, and where the run stands.
             // Cumulative figures are replaced, never summed: the orchestrator
-            // sends snapshots so a replayed event is idempotent. A sub-agent's
-            // event updates only the shared tree figure on the turn's bubble —
-            // its own steps and credits are its own run's, already counted in
-            // the tree the parent shows.
+            // sends snapshots so a replayed event is idempotent.
             if (event.type === 'usage') {
                 const payload = event.data?.payload as UsagePayload | undefined;
                 if (payload?.run) {
-                    if (isSubAgentJob(event)) {
-                        // A sub-agent's run: its own meter under its own key,
-                        // and the tree counter it carries — the turn's
-                        // authoritative credit total, root and children alike.
-                        recordSubAgentRun(
-                            String(event.data?.job_uuid), payload.run, undefined, payload.context
-                        );
-                        if (payload.tree) patchTurn({ tree: payload.tree });
-                    } else {
-                        patchTurn({
-                            usage: payload.run,
-                            context: payload.context,
-                            tree: payload.tree,
-                        });
-                    }
+                    patchTurn({ usage: payload.run, context: payload.context, tree: payload.tree });
                 }
                 return;
             }
@@ -688,13 +585,7 @@ export const useStreamChat = ({
             // that missed a usage frame still ends with the right number.
             if (event.type === 'end' || event.type === 'error') {
                 const usage = event.data?.payload?.usage as UsageFigures | undefined;
-                if (usage) {
-                    if (isSubAgentJob(event)) {
-                        recordSubAgentRun(String(event.data?.job_uuid), usage);
-                    } else {
-                        patchTurn({ usage });
-                    }
-                }
+                if (usage) patchTurn({ usage });
             }
 
             // The orchestrator paused between steps to ask whether the run
@@ -726,7 +617,7 @@ export const useStreamChat = ({
                             localizedConfirmDescription: body,
                             confirmStatus: 'pending',
                         };
-                        return { ...m, steps: appendStepAt(m.steps ?? [], pathFor(event), step) };
+                        return { ...m, steps: [...(m.steps ?? []), step] };
                     }));
                 }
                 return;
@@ -747,14 +638,12 @@ export const useStreamChat = ({
             // The last prompt reached 90% of the model's window. Not an error
             // and not a wait: the run goes on, and the footer turns amber.
             if (event.type === 'context_pressure') {
-                if (pathFor(event).length === 0) {
-                    patchTurn({ contextPressure: true });
-                }
+                patchTurn({ contextPressure: true });
                 return;
             }
 
-            // The tree spent its credit ceiling: no run in it may start another
-            // agent from here on. The user is told once; the model is not.
+            // This message has spent its credit ceiling: it may start no session
+            // from here on. The user is told once; the model is not.
             if (event.type === 'tree_ceiling_reached') {
                 const { credits_spent, max_tree_credits } = event.data?.payload ?? {};
                 patchTurn({
@@ -773,14 +662,11 @@ export const useStreamChat = ({
             // the model's deliberation in its reply.
             if (event.type === 'reasoning' || event.type === 'reasoning_complete') {
                 const text: string = event.data?.payload?.text ?? '';
-                const path = pathFor(event);
                 const stepId = thinkingStepId(event);
                 const answerStepId = answerStepIdFor(event);
                 if (event.type === 'reasoning') {
                     if (text) {
-                        editSteps(steps =>
-                            appendTextAt(steps, path, text, stepId, 'thinking', answerStepId)
-                        );
+                        editSteps(steps => appendText(steps, text, stepId, 'thinking', answerStepId));
                     }
                 } else {
                     const key = thinkingStepKey(event);
@@ -799,13 +685,8 @@ export const useStreamChat = ({
                         // mid-block — a reconnect, or a second tab — still
                         // gets the whole block from this one frame, having
                         // seen none of the deltas.
-                        const withBlock = appendTextAt(
-                            steps, path, '', stepId, 'thinking', answerStepId
-                        );
-                        return patchStepAt(withBlock, path, stepId, {
-                            content: text,
-                            isFinished: true,
-                        });
+                        const withBlock = appendText(steps, '', stepId, 'thinking', answerStepId);
+                        return patchStep(withBlock, stepId, { content: text, isFinished: true });
                     });
                     if (text) closed.add(text);
                     // The next delta on this step opens a fresh block.
@@ -825,23 +706,7 @@ export const useStreamChat = ({
                 event.data?.delta ??
                 event.data?.text ??
                 (typeof event.data === 'string' ? event.data : '');
-            if (chunk) {
-                const path = pathFor(event);
-                if (path.length > 0) {
-                    // A sub-agent's tokens are its own. They go in its
-                    // block, never into the turn's ``content`` — which is
-                    // the answer the agent the user addressed gives.
-                    const seq = event.data?.step_sequence;
-                    editSteps(steps => appendTextAt(
-                        steps,
-                        path,
-                        chunk,
-                        `sub-${event.data?.job_uuid}-step-${seq ?? '0'}`
-                    ));
-                } else {
-                    updateAssistantContent(assistantId, (prev) => prev + chunk, event.data?.step_sequence);
-                }
-            }
+            if (chunk) updateAssistantContent(assistantId, (prev) => prev + chunk, event.data?.step_sequence);
         };
 
         /**
@@ -1192,10 +1057,8 @@ export const useStreamChat = ({
      *
      * ``approvalJobs`` maps each still-open gate in that thread to the job it
      * must be answered against. Without it a recovered approval card would post
-     * its verdict at the session's current job — which for a reloaded thread is
-     * no job at all, and for a gate opened inside a sub-agent is the wrong one;
-     * the orchestrator drops a verdict claiming a job that did not open it, so
-     * the button would appear to work and change nothing.
+     * its verdict at the session's current job, which for a reloaded thread is
+     * no job at all: the button would appear to work and change nothing.
      */
     const loadConversation = React.useCallback((
         messages: MessageProps[],

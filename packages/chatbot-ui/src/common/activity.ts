@@ -20,8 +20,8 @@ import { resolveToolDisplayName } from './toolConfig';
  * A turn in central mode is a chain of small steps — think, search the skills,
  * load one, think, run a tool, think — and drawn one row each, the working
  * pushed the answer a screen down (2026-10-13: nine rows before the first word of
- * a five-row table). A run of consecutive **activity** steps — thinking, tool
- * calls, sub-agent runs — is now one collapsible section:
+ * a five-row table). A run of consecutive **activity** steps — thinking and tool
+ * calls — is now one collapsible section:
  *
  * - **while it runs**, its header is the latest step in words ("Running List
  *   Inspections", the last line of the current thought);
@@ -29,8 +29,8 @@ import { resolveToolDisplayName } from './toolConfig';
  *   2 times · loaded a skill · ran List Inspections");
  * - **opened**, it shows every step as before.
  *
- * Anything else ends a run and stays in view: the answer's text, an approval
- * waiting for the user, an error with its button, a notice. A run of one step is
+ * Anything else ends a run and stays in view: the answer's text, a session's card,
+ * an approval waiting for the user, an error with its button, a notice. A run of one step is
  * drawn as that step — a section around a single row says nothing more.
  */
 
@@ -56,8 +56,6 @@ const RENAMED_ACTIVITY_KEYS = [
     'activityRanTool',
     'activityRanToolTimes',
     'activityRanTools',
-    'activityUsedAgent',
-    'activityUsedAgents',
 ] as const satisfies readonly LabelKey[];
 
 type RenamedActivityKey = typeof RENAMED_ACTIVITY_KEYS[number];
@@ -68,8 +66,7 @@ type DeprecatedActivityKey =
     | 'activitySearchedOne' | 'activitySearchedOther'
     | 'activityLoadedSkillOne' | 'activityLoadedSkillOther'
     | 'activityLoadedToolsOne' | 'activityLoadedToolsOther'
-    | 'activityRanOne' | 'activityRanRepeated' | 'activityRanOther'
-    | 'activityAgentOne' | 'activityAgentOther';
+    | 'activityRanOne' | 'activityRanRepeated' | 'activityRanOther';
 
 /**
  * The labels the activity header is written in — `useLabels()` has them all.
@@ -87,8 +84,6 @@ export type ActivityLabels = Given<Pick<
     | 'toolRan'
     | 'toolFailed'
     | 'toolName'
-    | 'subAgentName'
-    | 'activityAgentWorking'
     | 'activityFailed'
     | 'activitySeparator'
 >> & Partial<Given<Pick<ChatLabels, RenamedActivityKey | 'activityFileReads'>>>
@@ -111,7 +106,7 @@ function defaultNamer(labels: ActivityLabels): ToolNamer {
 /** Longest a live thought is shown in a header before it is cut. */
 export const LIVE_THOUGHT_CHARS = 120;
 
-const ACTIVITY_TYPES = new Set<MessageStep['type']>(['thinking', 'tool-call', 'sub-agent']);
+const ACTIVITY_TYPES = new Set<MessageStep['type']>(['thinking', 'tool-call']);
 
 export function isActivityStep(step: MessageStep): boolean {
     return ACTIVITY_TYPES.has(step.type);
@@ -163,8 +158,8 @@ function capitalise(text: string, language?: string): string {
 
 /**
  * The finished section's header: what happened, counted, in a fixed order —
- * thinking, searches, loads, files read, tools, sub-agents — then how many
- * failed. Each count's form is the one `language`'s plural rules choose (see
+ * thinking, searches, loads, files read, tools — then how many failed. Each
+ * count's form is the one `language`'s plural rules choose (see
  * `formatPlural`).
  */
 export function summarizeActivity(
@@ -183,7 +178,6 @@ export function summarizeActivity(
     let fileReads = 0;
     let failed = 0;
     const toolCalls: string[] = [];
-    const agents: string[] = [];
 
     for (const step of steps) {
         if (step.type === 'thinking') {
@@ -191,10 +185,6 @@ export function summarizeActivity(
             continue;
         }
         if (step.toolStatus === 'failed') failed += 1;
-        if (step.type === 'sub-agent') {
-            agents.push(step.agentName || labels.subAgentName);
-            continue;
-        }
         const slug = slugOf(step);
         // `tool_search` since ADR-024's phase 5 (2026-12-10); the other two before it.
         if (slug === 'tool_search' || slug === 'search_tools' || slug === 'search_skills') searches += 1;
@@ -221,13 +211,6 @@ export function summarizeActivity(
                 : distinct.length === 1
                     ? count(labels.activityRanToolTimes, toolCalls.length, { name: distinct[0] })
                     : count(labels.activityRanTools, toolCalls.length, { name: distinct[0] }),
-        );
-    }
-    if (agents.length) {
-        parts.push(
-            agents.length === 1
-                ? formatLabel(labels.activityUsedAgent, { name: agents[0] })
-                : count(labels.activityUsedAgents, agents.length, { name: agents[0] }),
         );
     }
     if (failed) parts.push(count(labels.activityFailed, failed));
@@ -267,18 +250,6 @@ export function describeLatestActivity(
     if (step.type === 'thinking') {
         if (!step.isFinished) return { text: latestThoughtLine(step.content) ?? labels.thinking };
         return { text: labels.thoughtBriefly };
-    }
-
-    if (step.type === 'sub-agent') {
-        const name = step.agentName || labels.subAgentName;
-        return {
-            text: capitalise(
-                step.toolStatus === 'running'
-                    ? formatLabel(labels.activityAgentWorking, { name })
-                    : formatLabel(labels.activityUsedAgent, { name }),
-                language,
-            ),
-        };
     }
 
     const slug = slugOf(step);

@@ -152,13 +152,13 @@ export class StorageClient {
      * Everything one of the user's conversations holds: its files — uploads,
      * generated files and artifacts, from all its turns — newest first, and
      * the blocks its answers drew (indexed when each turn ended), oldest turn
-     * first and in order within a turn, sub-agents' included. Rejects with
+     * first and in order within a turn. Rejects with
      * status 404 (`CONVERSATION_NOT_FOUND`) for a conversation that is not the
      * user's, or that they deleted.
      *
      * The same block drawn twice is listed twice, and a turn still under way
      * has none yet: a caller showing blocks dedupes them by
-     * `(turn_job_uuid, block_key)`, as the files panel does with the blocks it
+     * `(job_uuid, block_key)`, as the files panel does with the blocks it
      * finds in the transcript. Until 2026-10-14 this resolved to the files alone.
      */
     async listConversationFiles(conversationId: string): Promise<ConversationContents> {
@@ -482,10 +482,9 @@ export function normalizeBlockRecord(raw: unknown): BlockRecord | null {
     const record = raw as Record<string, unknown>;
     const uuid = text(record.uuid ?? record.block_uuid ?? record.id);
     const jobUuid = text(record.job_uuid);
-    const turnJobUuid = text(record.turn_job_uuid) || jobUuid;
     const language = text(record.language);
     const blockKey = text(record.block_key);
-    if (!uuid || !turnJobUuid || !language || !blockKey) return null;
+    if (!uuid || !jobUuid || !language || !blockKey) return null;
     const rawKind = text(record.kind) || language;
     const position = Number(record.position);
     const artifactUuids = Array.isArray(record.artifact_uuids)
@@ -493,8 +492,7 @@ export function normalizeBlockRecord(raw: unknown): BlockRecord | null {
         : [];
     return {
         uuid,
-        job_uuid: jobUuid || turnJobUuid,
-        turn_job_uuid: turnJobUuid,
+        job_uuid: jobUuid,
         conversation_uuid: text(record.conversation_uuid) || null,
         conversation_title: text(record.conversation_title) || null,
         language,
@@ -537,7 +535,7 @@ export function normalizeArtifactEntry(
         kind,
         title: text(record.title).trim() || (file ? (file.title ?? file.filename) : (block?.title ?? null)),
         created_at: text(record.created_at) || (file?.created_at ?? block?.created_at ?? ''),
-        job_uuid: text(record.job_uuid) || (file?.job_uuid ?? block?.turn_job_uuid ?? ''),
+        job_uuid: text(record.job_uuid) || (file?.job_uuid ?? block?.job_uuid ?? ''),
         conversation_uuid: text(record.conversation_uuid) || (file?.conversation_uuid ?? block?.conversation_uuid ?? null),
         conversation_title: text(record.conversation_title) || (file?.conversation_title ?? block?.conversation_title ?? null),
         file,

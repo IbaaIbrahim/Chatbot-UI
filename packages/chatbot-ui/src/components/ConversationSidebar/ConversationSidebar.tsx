@@ -3,7 +3,7 @@ import '../ConversationDrawer/ConversationDrawer.css';
 import './ConversationSidebar.css';
 import { ConversationSummary } from '../../api/types';
 import type { ChatIcons } from '../../common/icons';
-import type { ChatLabels } from '../../common/labels';
+import { formatLabel, type ChatLabels } from '../../common/labels';
 import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 import { useChatPresentation } from '../ChatContainer/presentation';
 import { estimateDirection } from '../../common/direction';
@@ -91,6 +91,9 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
 }) => {
     const title = conversation.title || labels.untitledConversation;
     const isStarred = Boolean(conversation.starred_at);
+    // A session: the chat that started it.
+    const startedBy = conversation.started_by
+        && formatLabel(labels.sessionStartedFrom, { title: conversation.started_by.title || labels.untitledConversation });
     const hasActions = canStar || canRename || canDelete;
 
     const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -208,7 +211,10 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
                 // Its own direction (2026-10-18): a title in another script
                 // than the page keeps its punctuation where it belongs, and is
                 // cut short at its own end.
-                <div className="cb-conversation-title cb-bidi" dir={estimateDirection(title)}>{title}</div>
+                <div className="cb-conversation-names">
+                    <div className="cb-conversation-title cb-bidi" dir={estimateDirection(title)}>{title}</div>
+                    {startedBy && <div className="cb-conversation-origin cb-bidi" dir="auto">{startedBy}</div>}
+                </div>
             )}
 
             {hasActions && !isRenaming && (
