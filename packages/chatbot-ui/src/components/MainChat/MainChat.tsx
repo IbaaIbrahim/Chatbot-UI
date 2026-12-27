@@ -1,9 +1,10 @@
 import React from 'react';
 import './MainChat.css';
 import { MessageBubble } from '../MessageBubble/MessageBubble';
-import { ThinkingIndicator } from '../ThinkingIndicator/ThinkingIndicator';
+import { WorkingIndicator } from '../WorkingIndicator/WorkingIndicator';
 import { WelcomeScreen } from '../WelcomeScreen/WelcomeScreen';
 import { QuestionnaireForm } from '../Questionnaire/QuestionnaireForm';
+import { hasOpenConfirm } from '../../hooks/subAgentSteps';
 import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 
 const { useState, useRef, useLayoutEffect, useCallback } = React;
@@ -24,7 +25,7 @@ export interface MainChatProps {
 
 /**
  * The transcript: the welcome screen while the conversation is empty, then the
- * messages, the thinking indicator and any questionnaire the agent is asking.
+ * messages, the working indicator and any questionnaire the agent is asking.
  *
  * It follows the stream while the reader is at the bottom and stops following
  * once they scroll up to read, with a button to jump back.
@@ -135,7 +136,10 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
     }, [isAtBottom, hasMessages]);
 
     const lastMessage = messages[messages.length - 1];
-    const showThinking = isBusy && (!lastMessage || lastMessage.role !== 'assistant' || !lastMessage.content);
+    // For as long as the turn runs, its answer half written included, but not
+    // while it waits for the user: nothing is being worked on then.
+    const isWaitingForUser = Boolean(pendingQuestions) || hasOpenConfirm(lastMessage?.steps);
+    const showWorking = isBusy && !isWaitingForUser;
 
     return (
         <div className={`cb-main-chat ${className}`} style={style}>
@@ -164,9 +168,9 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
                                         />
                                     );
                                 })}
-                                {showThinking && (
+                                {showWorking && (
                                     <div className="cb-main-chat-thinking">
-                                        <ThinkingIndicator />
+                                        <WorkingIndicator />
                                     </div>
                                 )}
                             </>

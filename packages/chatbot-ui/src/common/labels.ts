@@ -196,6 +196,12 @@ export interface ChatLabels extends DeprecatedLabels {
     retry: string;
     continue: string;
     thinking: string;
+    /**
+     * What stands beside the moving mark while a turn runs: phrases with a `|`
+     * between them, one at a time in no order. Each must be true whatever the
+     * run is doing, waiting included. A single phrase is always shown. Since 5.2.
+     */
+    workingWords: string;
     thoughtBriefly: string;
     show: string;
     hide: string;
@@ -614,9 +620,9 @@ export interface ChatLabels extends DeprecatedLabels {
     staleTurnNotice: string;
     /** What "Continue" sends to the agent when the run it would resume has ended. */
     continuePrompt: string;
-    /** The run is waiting for capacity. */
+    /** @deprecated Shown nowhere since 5.2: a run that waits shows `workingWords`, as any other. */
     waitingForCapacity: string;
-    /** The same, with `{seconds}` until it resumes. */
+    /** @deprecated Shown nowhere since 5.2, as `waitingForCapacity`. */
     waitingForCapacityIn: string;
     /** A check-in's question (the agent has worked for a while). */
     checkInTitle: string;
@@ -883,6 +889,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     retry: 'Retry',
     continue: 'Continue',
     thinking: 'Thinking…',
+    workingWords: 'Working…|Thinking…|Pondering…|Mulling it over…|Connecting the dots…|Piecing it together…'
+        + '|Working through it…|Figuring it out…|Brewing…|Crunching…',
     thoughtBriefly: 'Thought for a few seconds',
     show: 'Show',
     hide: 'Hide',

@@ -251,13 +251,12 @@ describe('text the chat writes into a turn', () => {
         return <>{chat.messages.map(message => <MessageBubble key={message.id} {...message} shouldAnimate={false} />)}</>;
     };
 
-    it('follows a language switched after it was written: an error, a notice, a check-in, an approval', async () => {
+    it('follows a language switched after it was written: a check-in, an approval', async () => {
         vi.spyOn(console, 'debug').mockImplementation(() => undefined);
         const sendRef: { current: ((text: string) => Promise<void>) | null } = { current: null };
         const frames: StreamEvent[] = [
             { type: 'approval_request', data: { payload: { approval_uuid: 'ap', tool_slug: 'web_search', tool_input: {}, dispatch_mode: 'kafka' } } },
             { type: 'check_in_request', data: { payload: { check_in_uuid: 'ci', elapsed_seconds: 65 } } },
-            { type: 'rate_limited', data: { payload: { retry_after_seconds: 0 } } },
         ];
         const client = streamed(frames);
         const translations: ChatTranslations = {
@@ -265,18 +264,16 @@ describe('text the chat writes into a turn', () => {
                 checkInTitle: 'Weiterarbeiten?',
                 checkInBody: 'Der Agent arbeitet seit {duration}. Weiter?',
                 durationMinutes: '{minutes} Min. {seconds} Sek.',
-                waitingForCapacity: 'Warte auf Kapazität…',
                 approvalOnServer: 'Der Assistent will {tool} auf dem Server ausführen.',
                 toolNameWebSearch: 'Websuche',
             },
         };
         const page = render(<ChatbotProvider config={{ language: 'en', translations }}><Transcript client={client} sendRef={sendRef} /></ChatbotProvider>);
-        // The run stays open, waiting: its notice stays on screen.
+        // The run stays open, waiting for the answers.
         act(() => {
             void sendRef.current!('hi');
         });
         await settle();
-        expect(page.querySelector('.cb-step-notice-text')?.textContent).toBe('Waiting for capacity…');
         expect(page.textContent).toContain('Continue working?');
         expect(page.textContent).toContain('The agent has been working for 1 min 5 s. Continue?');
         expect(page.textContent).toContain('The assistant wants to run Web search on the server.');
@@ -285,7 +282,6 @@ describe('text the chat writes into a turn', () => {
         expect(page.textContent).toContain('Weiterarbeiten?');
         expect(page.textContent).toContain('Der Agent arbeitet seit 1 Min. 5 Sek.. Weiter?');
         expect(page.textContent).toContain('Der Assistent will Websuche auf dem Server ausführen.');
-        expect(page.querySelector('.cb-step-notice-text')?.textContent).toBe('Warte auf Kapazität…');
     });
 
     it('writes a failed turn\'s error again in the language in force', async () => {

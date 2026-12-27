@@ -790,7 +790,7 @@ The keys, by area: header (`brandTitle`, `openSidebar`, `closeSidebar`, `newChat
 `mcpServersLoadFailed`, `retryMcpServers`, `noMcpServers`, `noMcpServersMatch`);
 messages
 (`assistantName`, `copy`, `copied`, `reply`, `edit`, `retry`, `continue`,
-`thinking`, `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
+`thinking`, `workingWords` (5.2), `thoughtBriefly`, `show`, `hide`, `toolCalling`, `toolUsed`,
 `toolRunning`, `toolFailed`, `toolRan`, `openResult`, `openPreview`,
 `toolArguments`, `toolResult`, `searchResultsHeading`, `previousVersion`,
 `nextVersion`, `confirm`, `cancel`, `executingTool`, `confirmedExecuting`,
@@ -852,8 +852,7 @@ name are put together (`actionOnItem` "Download: Q3 report",
 `downloadFileName`, `imageAlt`, `imageUnavailable`, `confirmAction`); messages and
 the viewer (`editSend`, `subAgentFailed`, `closeWithShortcut`, `previousPage`,
 `nextPage`, `blockFailedReason`); what the chat writes into a turn
-(`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `waitingForCapacity`,
-`waitingForCapacityIn`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
+(`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
 `checkInRecorded`, `approvalInApp`, `approvalOnServer`, `approvalInAppWith`,
 `approvalOnServerWith`, `errorGeneric`, `creditsStopped`, `creditsStoppedProvider`,
 `turnNotFinished` (5.2), `errorTryAgain`, `errorGatewayUnreachable`,
@@ -1868,6 +1867,29 @@ ADR-019), so the agent knows from its first step what not to offer.
   runs and `null`/`undefined` facts are dropped) — handy in a test. Types:
   `HostContext`, `HostContextValue`, `HostContextProvider`.
 
+## The working indicator
+
+A moving mark with a phrase beside it stands under the transcript **for as long as a turn
+runs** (since 5.2): before the first word, between two pieces of the answer, during a tool
+call, and while the run waits for its turn on the platform. It is away only while the turn
+waits for the user, for an approval, a check-in or a questionnaire's answers. *Until 5.2 it
+left with the answer's first word, and a run that waited said why ("Waiting for
+capacity…"), which a user can do nothing about.*
+
+The phrases are one label, `workingWords`, with a `|` between them. One shows at a time,
+another every four seconds in no order:
+
+```ts
+translations: { de: { workingWords: 'Arbeitet…|Überlegt…|Setzt alles zusammen…' } }
+```
+
+- Write only phrases that are true whatever the run is doing: "Working…", not
+  "Searching…" or "Almost done…".
+- One phrase alone is always the one shown; `'|'` leaves the mark without words.
+- A screen reader hears the `thinking` label once, not each phrase.
+- `WorkingIndicator` draws it in a layout of your own; `ThinkingIndicator` is the mark,
+  with a `text` of yours or none. `--cb-thinking-indicator-color` colours it.
+
 ## The activity section
 
 The agent's working between two pieces of its answer is drawn as **one
@@ -2408,7 +2430,7 @@ before it, `yarn install` in the host fails to resolve the version.
 **Not published yet** (2026-12-26): npm has 5.1.0, and so does `package.json`
 until the release.
 
-Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
+Nothing a 5.1 host does has to change, unless it registers a tool named `read_file`.
 
 - **Added:** the `read_file` row, "Read file · report.pdf pages 2–4", for a run
   that opens a file of the conversation again (platform ADR-025 §6; see
@@ -2424,12 +2446,19 @@ Nothing a 5.1 host does changes, unless it registers a tool named `read_file`.
   that had simply said no more. Needs a platform of 2026-12-26 or later for the reason.
   `MessageStep.awaitsCredits` and `MessageProps.isOutOfCredits` carry it for a layout of
   your own.
+- **Changed:** the moving mark stays for as long as the turn runs, with a phrase beside it
+  that changes every few seconds. See [The working indicator](#the-working-indicator).
+  Nothing says *Waiting for capacity…* any more: `waitingForCapacity` and
+  `waitingForCapacityIn` are deprecated, still accepted and shown nowhere, and the chat
+  adds no `notice` step of its own. Translate `workingWords`; without it the phrases are
+  English.
 - **Reserved:** `read_file` is the platform's own name now, and the Gateway refuses
   a job whose `client_tools` use it. An app's tool of that name is left out with a
   warning: give it another.
 - **Labels:** `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
   `metaFilePage`, `metaFilePages`, `activityFileReads` (plural) and
-  `toolNameReadFile`; `creditsStopped`, `creditsStoppedProvider` and `turnNotFinished`.
+  `toolNameReadFile`; `creditsStopped`, `creditsStoppedProvider`, `turnNotFinished` and
+  `workingWords`.
   `describeMetaTool`, `summarizeActivity` and
   `describeLatestActivity` still take a label object without them, for the
   library's English.

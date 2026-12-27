@@ -127,6 +127,7 @@ export * from './components/WelcomeScreen/WelcomeScreen';
 // --- Transcript building blocks ---------------------------------------------
 export * from './components/MessageBubble/MessageBubble';
 export * from './components/ThinkingIndicator/ThinkingIndicator';
+export { WorkingIndicator } from './components/WorkingIndicator/WorkingIndicator';
 export * from './components/BlinkingIndicator/BlinkingIndicator';
 export * from './components/ToolInvocation/ToolInvocation';
 export { ToolActionControl } from './components/ToolInvocation/ToolInvocation';
