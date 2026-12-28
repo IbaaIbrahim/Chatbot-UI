@@ -4,7 +4,7 @@ import './ConversationSidebar.css';
 import { ConversationSummary } from '../../api/types';
 import type { ChatIcons } from '../../common/icons';
 import { formatLabel, type ChatLabels } from '../../common/labels';
-import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
+import { isViewShown, useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 import { useChatPresentation } from '../ChatContainer/presentation';
 import { estimateDirection } from '../../common/direction';
 
@@ -55,21 +55,23 @@ interface ConversationRowProps {
     canStar: boolean;
     canRename: boolean;
     canDelete: boolean;
+    canMove: boolean;
     labels: ChatLabels;
     icons: ChatIcons;
     onSelect: (id: string) => void;
     onToggleStar: (conversation: ConversationSummary) => void;
     onRename: (conversation: ConversationSummary, title: string) => void;
+    onMove: (conversation: ConversationSummary) => void;
     onDelete: (id: string) => void;
 }
 
 /** Roughly the open menu's height: less room than this below a row opens it upwards. */
-const ROW_MENU_HEIGHT_PX = 140;
+const ROW_MENU_HEIGHT_PX = 180;
 
 /**
  * One conversation in the list, with its actions behind a "more" button.
  *
- * Star, rename and delete share one menu rather than a button each: three
+ * Star, rename, move and delete share one menu rather than a button each: three
  * icons on hover left the title a few characters in a 260px column.
  *
  * Renaming edits the title in place — Enter or leaving the field saves,
@@ -82,11 +84,13 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
     canStar,
     canRename,
     canDelete,
+    canMove,
     labels,
     icons,
     onSelect,
     onToggleStar,
     onRename,
+    onMove,
     onDelete,
 }) => {
     const title = conversation.title || labels.untitledConversation;
@@ -94,7 +98,7 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
     // A session: the chat that started it.
     const startedBy = conversation.started_by
         && formatLabel(labels.sessionStartedFrom, { title: conversation.started_by.title || labels.untitledConversation });
-    const hasActions = canStar || canRename || canDelete;
+    const hasActions = canStar || canRename || canMove || canDelete;
 
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [opensUpward, setOpensUpward] = useState(false);
@@ -263,6 +267,20 @@ const ConversationRow: React.FC<ConversationRowProps> = ({
                             <span>{labels.renameConversation}</span>
                         </button>
                     )}
+                    {canMove && (
+                        <button
+                            type="button"
+                            className="cb-header-menu-item"
+                            role="menuitem"
+                            onClick={() => {
+                                setIsMenuOpen(false);
+                                onMove(conversation);
+                            }}
+                        >
+                            {icons.projects}
+                            <span>{labels.moveToProject}</span>
+                        </button>
+                    )}
                     {canDelete && (
                         <button
                             type="button"
@@ -294,15 +312,16 @@ const Spinner: React.FC = () => (
 );
 
 /**
- * The conversation sidebar: new chat, the user's artifacts, the host's
- * navigation entries, starred conversations and recent ones, with search over
- * all of them.
+ * The conversation sidebar: new chat, the user's projects and artifacts, the
+ * host's navigation entries, starred conversations and recent ones, with search
+ * over all of them.
  *
  * Starred appears only when the Gateway reports `starred_at` — on one that does
  * not, starring could not persist — and renaming only when the client can
  * rename. Artifacts appears only with a storage API to list them from (the
  * provider's `storageApiUrl` and `accessToken`). Each is also a
- * `config.sidebar` flag, as deleting is.
+ * `config.sidebar` flag, as deleting is. Projects appear with
+ * `config.projects`.
  */
 export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
     embedded = false,
@@ -321,6 +340,9 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
     const search = useChatState(s => s.search);
     const canUseFiles = useChatState(s => s.storageClient !== null);
     const isArtifactsOpen = useChatState(s => s.isArtifactsPanelOpen);
+    const canUseProjects = useChatState(s => s.canUseProjects);
+    const isProjectsOpen = useChatState(s => s.projectsView !== null);
+    const isViewOpen = useChatState(isViewShown);
     const actions = useChatActions();
     const labels = useLabels();
     const icons = useIcons();
@@ -358,12 +380,13 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
         // A conversation picked while the files panel covers the chat is one
         // the user wants to read, not to see behind the panel.
         actions.closeFiles();
-        if (isArtifactsOpen && id === activeConversationId) {
-            // The conversation behind the Artifacts view: back to it as it
+        if (isViewOpen && id === activeConversationId) {
+            // The conversation behind the Artifacts or Projects view: back to it as it
             // was, not loaded again — a load replaces the transcript, cutting
             // off an answer still streaming and losing the scroll position.
             // As the view's own "Open conversation" does (2026-10-14).
             actions.closeArtifacts();
+            actions.closeProjects();
             actions.focusComposer();
         } else {
             void actions.selectConversation(id);
@@ -375,6 +398,16 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
     // Chosen again while it shows, it goes back to its list.
     const openArtifacts = () => {
         actions.openArtifacts();
+        afterPick();
+    };
+
+    const openProjects = () => {
+        actions.openProjects();
+        afterPick();
+    };
+
+    const moveConversation = (conversation: ConversationSummary) => {
+        actions.chooseProject(conversation);
         afterPick();
     };
 
@@ -400,17 +433,19 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
         <ConversationRow
             key={conversation.uuid}
             conversation={conversation}
-            // While the Artifacts view shows, it is the current entry: the
-            // open conversation is behind it, not on screen.
-            isActive={!isArtifactsOpen && activeConversationId === conversation.uuid}
+            // While the Artifacts or Projects view shows, it is the current entry:
+            // the open conversation is behind it, not on screen.
+            isActive={!isViewOpen && activeConversationId === conversation.uuid}
             canStar={showStarred}
             canRename={sidebar.rename && renamingSupported}
             canDelete={sidebar.deleteConversation}
+            canMove={canUseProjects}
             labels={labels}
             icons={icons}
             onSelect={selectConversation}
             onToggleStar={toggleStar}
             onRename={renameConversation}
+            onMove={moveConversation}
             onDelete={deleteConversation}
         />
     );
@@ -518,8 +553,19 @@ export const ConversationSidebar: React.FC<ConversationSidebarProps> = ({
                         <span className="cb-sidebar-nav-label">{labels.newChat}</span>
                     </button>
                 )}
-                {/* What the user saved, across conversations: the first entry
-                    after "New chat", before the host's own. */}
+                {canUseProjects && (
+                    <button
+                        type="button"
+                        className={`cb-sidebar-nav-item${isProjectsOpen ? ' active' : ''}`}
+                        aria-current={isProjectsOpen ? 'page' : undefined}
+                        onClick={openProjects}
+                    >
+                        <span className="cb-sidebar-nav-icon">{icons.projects}</span>
+                        <span className="cb-sidebar-nav-label">{labels.projects}</span>
+                    </button>
+                )}
+                {/* What the user saved, across conversations: before the host's
+                    own entries. */}
                 {sidebar.artifacts && canUseFiles && (
                     <button
                         type="button"

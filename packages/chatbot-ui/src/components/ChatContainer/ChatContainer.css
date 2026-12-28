@@ -634,7 +634,7 @@
 }
 
 /* Below the header: the transcript and the composer (`.cb-chat-view`), and
- * the Artifacts view in their place while it shows (2026-10-14). One grid
+ * the Artifacts or the Projects view in their place while it shows. One grid
  * cell holds both, so the view gets exactly the room the chat had, in every
  * mode. The chat is hidden rather than unmounted: `visibility` keeps its
  * layout, scroll position and state, takes it out of the Tab order and the
@@ -661,8 +661,8 @@
     flex-direction: column;
 }
 
-.cb-chat-stage.is-showing-artifacts > .cb-chat-view,
-.cb-chat-stage.is-showing-artifacts > .cb-chat-view * {
+.cb-chat-stage.is-showing-view > .cb-chat-view,
+.cb-chat-stage.is-showing-view > .cb-chat-view * {
     visibility: hidden !important;
 }
 

@@ -419,7 +419,7 @@ const MessageBubbleView: React.FC<MessageProps> = (props) => {
         // one row, not one row per step.
         const activityItems = groupActivity(steps);
         const groupedRenderItems = storage
-            ? withCallFiles(activityItems, (job, attachment) => storage.fileDownloadUrl(job, attachment))
+            ? withCallFiles(activityItems, storage)
             : activityItems;
         const hoistedActions = collectHoistedActions(steps, props, props.isTurnComplete !== false, labels);
 

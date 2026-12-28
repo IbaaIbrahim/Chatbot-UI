@@ -241,6 +241,18 @@ describe('the files of a call', () => {
             .toEqual(['cb-modern-tool-call', 'cb-call-files', 'cb-message-bubble', 'cb-modern-tool-call', 'cb-call-files']);
     });
 
+    it("shows a project's file from the project, as it belongs to no turn", async () => {
+        const page = await render([{
+            id: 'c1', type: 'tool-call', toolSlug: 'send_user_file', toolStatus: 'completed',
+            toolResult: { sent_files: [{
+                file_id: 'plan', project_uuid: 'p-1', filename: 'plan.png', content_type: 'image/png', size_bytes: 9,
+            }] },
+        }]);
+
+        expect(page.querySelector('.cb-call-files')).not.toBeNull();
+        expect(requests.map(request => request.url)).toEqual([`${STORAGE}/api/v1/projects/p-1/files/plan`]);
+    });
+
     it('draws nothing for a failed call, a result that names no file, or a chat without the storage API', async () => {
         const failed: MessageStep = { ...call('c1', entry('lake')), toolStatus: 'failed' };
         const named = { id: 'c3', type: 'tool-call', toolSlug: 'x', toolStatus: 'completed' } as const;

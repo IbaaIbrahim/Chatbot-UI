@@ -29,6 +29,7 @@ export type {
     ChatEventHandler,
     ConversationSearch,
     FilesChangedPayload,
+    ProjectsView,
     StandingContextService,
     SkillsAdapter,
     SkillsStatus,
@@ -181,6 +182,11 @@ export {
     MAX_ARTIFACT_OFFSET,
 } from './api/StorageClient';
 export type { StorageClientConfig } from './api/StorageClient';
+
+// --- Projects (6.0): `ChatContainer` renders both; for a host with its own layout ---
+export { ProjectsPanel } from './components/Projects/ProjectsPanel';
+export { MoveToProjectDialog } from './components/Projects/MoveToProjectDialog';
+
 export { ConversationDrawer } from './components/ConversationDrawer/ConversationDrawer';
 export type { ConversationDrawerProps } from './components/ConversationDrawer/ConversationDrawer';
 
@@ -258,6 +264,11 @@ export type {
     ConversationStep,
     ConversationListResponse,
     ConversationListFilters,
+    ConversationProject,
+    Project,
+    ProjectSummary,
+    ProjectDraft,
+    ProjectListResponse,
     PendingApproval,
     UserCredits,
     CreditGrant,

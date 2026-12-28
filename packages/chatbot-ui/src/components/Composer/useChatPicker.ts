@@ -56,13 +56,14 @@ export interface ChatPickerState {
 
 /**
  * The composer's `@`, typed at the start of a word (since 6.0): the user's other chats, the
- * latest first, filtered by title as they type. The list the sidebar has is there at once;
- * the server finds the older ones.
+ * latest first, filtered by title as they type, and of a chat in a project that project's
+ * alone. The list the sidebar has is there at once; the server finds the older ones.
  */
 export function useChatPicker({ text, enabled, applyEdit }: ChatPickerOptions): ChatPickerState {
     const conversations = useChatState(s => s.conversations);
     const starred = useChatState(s => s.starredConversations);
     const openId = useChatState(s => s.activeConversationId);
+    const projectId = useChatState(s => s.chatProject?.uuid ?? null);
     const { untitledConversation } = useLabels();
     const actions = useChatActions();
 
@@ -73,8 +74,11 @@ export function useChatPicker({ text, enabled, applyEdit }: ChatPickerOptions): 
     const [found, setFound] = useState(NO_SUMMARIES);
     const [named, setNamed] = useState(NO_CHATS);
 
+    // The list on screen has the latest of all chats, and may have few of a project's:
+    // there the server is asked before anything is typed too.
+    const isAsked = Boolean(query) || (query !== null && projectId !== null);
     useEffect(() => {
-        if (!query) {
+        if (!isAsked || query === null) {
             setFound(NO_SUMMARIES);
             return undefined;
         }
@@ -88,15 +92,16 @@ export function useChatPicker({ text, enabled, applyEdit }: ChatPickerOptions): 
             isCurrent = false;
             window.clearTimeout(timer);
         };
-    }, [query, actions]);
+    }, [query, isAsked, projectId, actions]);
 
     const chats = useMemo(() => (query === null ? NO_CHATS : chatsToOffer({
         atHand: [...conversations, ...starred],
         found,
         query,
         openId,
+        projectId,
         untitled: untitledConversation,
-    })), [query, conversations, starred, found, openId, untitledConversation]);
+    })), [query, conversations, starred, found, openId, projectId, untitledConversation]);
     const token = chats.length > 0 ? typed : null;
 
     const marks = useMemo(() => mentionsIn(text, named), [text, named]);

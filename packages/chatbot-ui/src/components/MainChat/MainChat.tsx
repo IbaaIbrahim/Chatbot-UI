@@ -4,7 +4,7 @@ import { MessageBubble } from '../MessageBubble/MessageBubble';
 import { WorkingIndicator } from '../WorkingIndicator/WorkingIndicator';
 import { WelcomeScreen } from '../WelcomeScreen/WelcomeScreen';
 import { QuestionnaireForm } from '../Questionnaire/QuestionnaireForm';
-import { SessionBar } from '../SessionCard/SessionBar';
+import { ChatBar } from '../ChatBar/ChatBar';
 import { SessionMessageNote } from '../SessionCard/SessionMessageNote';
 import { waitsOnSessionsForUser } from '../../common/sessionCard';
 import { hasOpenConfirm } from '../../hooks/messageSteps';
@@ -150,7 +150,7 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
 
     return (
         <div className={`cb-main-chat ${className}`} style={style}>
-            <SessionBar />
+            <ChatBar />
             <div className="cb-messages-area">
                 <div className="cb-scroll-view" ref={scrollRef} onScroll={handleScroll}>
                     <div ref={contentRef}>

@@ -1,6 +1,6 @@
 import React from 'react';
 import './ChatHeader.css';
-import { useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
+import { isViewShown, useChatActions, useChatState, useIcons, useLabels } from '../../store/hooks';
 import type { ChatViewOption } from '../../common/chatbotConfig';
 import { standingContextParts } from '../../common/standingContext';
 import { ChatMode, useChatPresentation } from '../ChatContainer/presentation';
@@ -47,7 +47,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({ className = '', style })
     const canShowCredits = useChatState(s => s.canShowCredits);
     const canManageStandingContext = useChatState(s => s.canManageStandingContext);
     const canUseFiles = useChatState(s => s.storageClient !== null);
-    const isArtifactsOpen = useChatState(s => s.isArtifactsPanelOpen);
+    const isViewOpen = useChatState(isViewShown);
     const hostHandlesOpenChange = useChatState(s => s.hostHandlesOpenChange);
     const actions = useChatActions();
     const labels = useLabels();
@@ -130,11 +130,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({ className = '', style })
     const standingParts = standingContextParts(header.standingContext);
     const showStandingContext = canManageStandingContext && (standingParts.personal || standingParts.workspace);
     // A conversation's files exist only once it does, and the storage API
-    // needs the user's token to list them. Not while the Artifacts view
-    // stands in the conversation's place: the conversation the panel would
+    // needs the user's token to list them. Not while the Artifacts or the Projects
+    // view stands in the conversation's place: the conversation the panel would
     // describe is not on screen, and opening it would close the view, with
     // its search and the artifact open in it (2026-10-14).
-    const showFiles = header.files && canUseFiles && Boolean(activeConversationId) && !isArtifactsOpen;
+    const showFiles = header.files && canUseFiles && Boolean(activeConversationId) && !isViewOpen;
     const showCopyId = header.copyConversationId && Boolean(activeConversationId);
     const showDeleteThread = header.deleteConversation && Boolean(activeConversationId);
     const hasOtherMenuItems =

@@ -37,21 +37,25 @@ export interface ChatsToOffer {
     query: string;
     /** The open chat, which is not offered. */
     openId: string | null;
+    /** The project it is in, `null` for none. A chat reaches those in the same project, or in none like itself. */
+    projectId: string | null;
     /** What a chat without a title is called. */
     untitled: string;
 }
 
 /**
- * The chats whose title holds the query, case ignored: the latest of those at hand, then
- * what the server found besides, so that no row moves when its answer comes.
+ * The chats the open one reaches whose title holds the query, case ignored: the latest of
+ * those at hand, then what the server found besides, so that no row moves when its answer
+ * comes.
  */
-export function chatsToOffer({ atHand, found, query, openId, untitled }: ChatsToOffer): ChatMention[] {
+export function chatsToOffer({ atHand, found, query, openId, projectId, untitled }: ChatsToOffer): ChatMention[] {
     const latestFirst = [...atHand].sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at));
     const needle = query.toLowerCase();
     const offered = new Map<string, ChatMention>();
-    [...latestFirst, ...found].forEach(({ uuid, title }) => {
+    [...latestFirst, ...found].forEach(({ uuid, title, project }) => {
         const name = title || untitled;
         if (uuid === openId || offered.has(uuid) || !name.toLowerCase().includes(needle)) return;
+        if ((project?.uuid ?? null) !== projectId) return;
         offered.set(uuid, { id: uuid, title: name });
     });
     return [...offered.values()].slice(0, MOST_OFFERED);

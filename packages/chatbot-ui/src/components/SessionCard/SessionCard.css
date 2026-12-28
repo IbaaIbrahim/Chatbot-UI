@@ -183,8 +183,6 @@ button.cb-session-card-title:focus-visible::after {
 
 :root .cb-session-suggestion-actions button:focus-visible,
 :root .cb-session-answer button:focus-visible,
-:root .cb-session-bar-back:focus-visible,
-:root .cb-session-bar-keep:focus-visible,
 :root button.cb-session-message-from:focus-visible {
     outline: 2px solid var(--cb-focus-ring);
     outline-offset: 2px;
@@ -263,66 +261,4 @@ button.cb-session-card-title:focus-visible::after {
     padding: 0;
     list-style: none;
     font-size: var(--cb-text-xs);
-}
-
-/* --- Above an opened session ---------------------------------------------- */
-
-.cb-session-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cb-space-3);
-    padding: var(--cb-space-1) var(--cb-space-4);
-    border-bottom: 1px solid var(--cb-border-subtle);
-}
-
-:root .cb-session-bar-back,
-:root .cb-session-bar-keep {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding: 3px var(--cb-space-2);
-    border: 1px solid var(--cb-border-subtle);
-    border-radius: var(--cb-radius-md);
-    background: transparent;
-    color: var(--cb-text-secondary);
-    font-family: inherit;
-    font-size: var(--cb-text-xs);
-    font-weight: 500;
-    cursor: pointer;
-    transition: var(--cb-transition-state);
-}
-
-:root .cb-session-bar-back {
-    border-color: transparent;
-    padding-inline: 0;
-}
-
-:root .cb-session-bar-back:hover,
-:root .cb-session-bar-keep:hover {
-    color: var(--cb-text-primary);
-}
-
-:root .cb-session-bar-keep:hover {
-    background: var(--cb-surface-hover);
-}
-
-.cb-session-bar-back span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.cb-session-bar-back svg,
-.cb-session-bar-keep {
-    flex: none;
-}
-
-.cb-session-bar-keep {
-    margin-inline-start: auto;
-}
-
-[dir='rtl'] .cb-session-bar-back svg {
-    transform: scaleX(-1);
 }

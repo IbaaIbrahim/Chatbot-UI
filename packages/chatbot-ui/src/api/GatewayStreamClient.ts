@@ -6,6 +6,9 @@ import {
     ConversationListFilters,
     ConversationListResponse,
     ConversationSummary,
+    Project,
+    ProjectDraft,
+    ProjectListResponse,
     SendMessageOptions,
     StandingEntry,
     StandingEntryChanges,
@@ -403,6 +406,8 @@ export class GatewayStreamClient implements StreamChatClient {
     private hostContext: HostContext | HostContextProvider | null;
     /** Sent as `block_languages`; see {@link setBlockLanguages}. */
     private blockLanguages: string[] = [];
+    /** Sent as `project_id`; see {@link setProjectId}. */
+    private projectId: string | null = null;
     private conversationClient: ConversationClient;
 
     /**
@@ -1087,6 +1092,42 @@ export class GatewayStreamClient implements StreamChatClient {
         return this.conversationClient.keepConversation(id);
     }
 
+    // --- Projects (platform ADR-026 §8) ---
+    // `listProjects` is what offers them, once the host turned them on.
+
+    /** Put a conversation in a project, or with `null` in none; resolves to its summary. */
+    async moveConversation(id: string, projectUuid: string | null): Promise<ConversationSummary> {
+        return this.conversationClient.moveConversation(id, projectUuid);
+    }
+
+    async listProjects(offset: number, limit: number): Promise<ProjectListResponse> {
+        return this.conversationClient.listProjects(offset, limit);
+    }
+
+    async getProject(uuid: string): Promise<Project> {
+        return this.conversationClient.getProject(uuid);
+    }
+
+    async createProject(draft: ProjectDraft): Promise<Project> {
+        return this.conversationClient.createProject(draft);
+    }
+
+    async updateProject(uuid: string, changes: Partial<ProjectDraft>): Promise<Project> {
+        return this.conversationClient.updateProject(uuid, changes);
+    }
+
+    async deleteProject(uuid: string): Promise<void> {
+        return this.conversationClient.deleteProject(uuid);
+    }
+
+    /**
+     * The project a new chat starts in, or `null` for none. Sent with every message: the
+     * platform reads it only for the first, as a chat that exists is in the one it is in.
+     */
+    setProjectId(projectUuid: string | null): void {
+        this.projectId = projectUuid;
+    }
+
     /** The signed-in user's own allowance — what the "Credit usage" view shows. */
     async getCredits(): Promise<UserCredits> {
         return this.conversationClient.getCredits();
@@ -1184,6 +1225,10 @@ export class GatewayStreamClient implements StreamChatClient {
         const invokedSkill = options?.invokedSkill?.trim();
         if (invokedSkill) {
             body.append('invoked_skill', invokedSkill);
+        }
+
+        if (this.projectId) {
+            body.append('project_id', this.projectId);
         }
 
         let jobResponse: Response;

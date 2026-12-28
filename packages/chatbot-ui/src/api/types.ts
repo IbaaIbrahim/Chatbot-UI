@@ -29,6 +29,14 @@ export interface ConversationSummary {
     starred_at?: string | null;
     /** The chat a session was started from (since 6.0); `null` for a chat the user opened. */
     started_by?: ConversationLink | null;
+    /** The project it is in (since 6.0); `null` for one in none. */
+    project?: ConversationProject | null;
+}
+
+/** The project a conversation is in, to name and to open. Since 6.0. */
+export interface ConversationProject {
+    uuid: string;
+    title: string;
 }
 
 /** Another conversation, to name and to open. `title` is `null` while it has none. */
@@ -45,6 +53,37 @@ export interface ConversationListFilters {
     title?: string;
     /** `true` for starred only, `false` for unstarred only. */
     starred?: boolean;
+    /** Those of this project, by its uuid, or with `null` those in none. Since 6.0. */
+    project?: string | null;
+}
+
+// --- Projects (since 6.0, platform ADR-026 §8) ---
+
+/** A project as a list shows it. */
+export interface ProjectSummary extends ConversationProject {
+    /** For the user alone: the agent is not told it. */
+    description: string | null;
+    created_at: string;
+    /** The last thing that happened in it: a change, or a turn of one of its chats. */
+    updated_at: string;
+}
+
+/** One project. Its files are `StorageClient.listProjectFiles`'. */
+export interface Project extends ProjectSummary {
+    /** Told to every run in the project. */
+    instructions: string | null;
+}
+
+/** What a user writes of a project. Of a change, what is left out stays as it is. */
+export interface ProjectDraft {
+    title: string;
+    description?: string | null;
+    instructions?: string | null;
+}
+
+export interface ProjectListResponse {
+    items: ProjectSummary[];
+    pagination: Pagination;
 }
 
 /** One live allowance grant: from the user's plan, or from a top-up. */
@@ -161,8 +200,10 @@ export type ConversationFileSource = 'upload' | 'generated' | 'artifact';
  */
 export interface ConversationFile {
     attachment_uuid: string;
-    /** The turn it belongs to; with `attachment_uuid`, what downloads it. */
-    job_uuid: string;
+    /** The turn it belongs to; with `attachment_uuid`, what downloads it. `null` for a project's file (6.0). */
+    job_uuid: string | null;
+    /** The project it belongs to, of a project's file alone. Since 6.0. */
+    project_uuid: string | null;
     conversation_uuid: string | null;
     /** Only in the artifacts listing, which spans conversations. */
     conversation_title: string | null;
@@ -568,6 +609,8 @@ export interface ConversationDetail {
     hidden?: boolean;
     /** The chat a session was started from; `null` for a chat the user opened (since 6.0). */
     started_by?: ConversationLink | null;
+    /** The project it is in; `null` for one in none (since 6.0). */
+    project?: ConversationProject | null;
     jobs: ConversationJob[];
 }
 

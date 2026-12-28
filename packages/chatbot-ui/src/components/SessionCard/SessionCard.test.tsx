@@ -199,14 +199,14 @@ describe("a session's row", () => {
         // The user wrote nothing here.
         expect(page.querySelector('.cb-row-user')).toBeNull();
 
-        await press('Keep in chats', page.querySelector('.cb-session-bar')!);
+        await press('Keep in chats', page.querySelector('.cb-chat-bar')!);
         expect(client.keepConversation.mock.calls).toEqual([[SESSION]]);
-        expect(page.querySelector('.cb-session-bar')?.textContent).toBe('Back to “Quarterly report”');
+        expect(page.querySelector('.cb-chat-bar')?.textContent).toBe('Back to “Quarterly report”');
         expect(Array.from(page.querySelectorAll('.cb-conversation-names')).map(name => name.textContent))
             .toContain('Supplier researchFrom “Quarterly report”');
 
         await press('Back to “Quarterly report”');
-        expect(page.querySelector('.cb-session-bar')).toBeNull();
+        expect(page.querySelector('.cb-chat-bar')).toBeNull();
         expect(row()).not.toBeNull();
     });
 

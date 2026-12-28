@@ -375,3 +375,18 @@ describe('GatewayStreamClient — the skill the user chose (5.1)', () => {
         expect((await postedWith(client, 'hello', { invokedSkill: '  ' })).has('invoked_skill')).toBe(false);
     });
 });
+
+describe('GatewayStreamClient — a chat in a project (6.0)', () => {
+    it('sends the project with a message until it is taken away', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        expect((await postedForm(client)).has('project_id')).toBe(false);
+
+        fetchMock.mockClear();
+        client.setProjectId('p-1');
+        expect((await postedForm(client)).get('project_id')).toBe('p-1');
+
+        fetchMock.mockClear();
+        client.setProjectId(null);
+        expect((await postedForm(client)).has('project_id')).toBe(false);
+    });
+});
