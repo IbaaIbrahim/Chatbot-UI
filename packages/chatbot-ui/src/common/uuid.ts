@@ -3,7 +3,7 @@
  *
  * ``crypto.randomUUID`` is exposed on secure origins only — HTTPS, ``localhost``
  * or ``127.0.0.1``. Served over plain HTTP on any other hostname (a LAN IP, a
- * dev domain such as ``chat.primebridge.space``) the method is simply absent and
+ * dev domain such as ``chat.example.test``) the method is simply absent and
  * the call fails with ``crypto.randomUUID is not a function``.
  *
  * The gateway parses every id the client sends as a UUID, so the fallback has to
