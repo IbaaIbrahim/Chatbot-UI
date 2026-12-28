@@ -77,9 +77,9 @@
   --cb-accent-primary: var(--cb-brand-primary, #6390f1) !important;
   --cb-accent-hover: var(--cb-brand-primary-hover, color-mix(in srgb, var(--cb-brand-primary, #0a43ff) 89%, #000000)) !important;
   --cb-accent-gradient: var(--cb-brand-gradient, linear-gradient(135deg, var(--cb-brand-primary, #2d67f8) 0%, color-mix(in srgb, var(--cb-brand-primary, #2861fd) 94%, #000000) 100%)) !important;
-  /* Text and icons on an accent fill: the send button, the launcher, the
-   * assistant's avatar, a primary button. White on the default fills is
-   * 4.8:1 or more; a host with a light brand sets a dark one. */
+  /* Text and icons on an accent fill: the send button, the launcher, a
+   * primary button. White on the default fills is 4.8:1 or more; a host with
+   * a light brand sets a dark one. */
   --cb-on-accent: var(--cb-brand-on-primary, #ffffff) !important;
   /* The accent at fixed opacities, for every state drawn in it: a hover's
    * wash (8, 12), a chosen row or an open pill (12, 24), a soft edge or a

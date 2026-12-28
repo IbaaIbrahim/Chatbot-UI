@@ -162,7 +162,7 @@ describe('plural labels', () => {
         expect(PLURAL_LABEL_KEYS).toEqual(expect.arrayContaining([
             'credits', 'steps', 'turns', 'creditsLeft', 'filesItems', 'filesSavedCount', 'uploadingFiles',
             'activityThoughts', 'activitySearches', 'activitySkillLoads', 'activityToolLoads', 'activityFileReads',
-            'activityRanToolTimes', 'activityRanTools', 'activityFailed', 'sessionToolCalls',
+            'activityRanToolTimes', 'activityRanTools', 'activityFailed',
             'metaRefused', 'usageSessions', 'previewTruncated',
         ]));
         PLURAL_LABEL_KEYS.forEach(key => expect((DEFAULT_LABELS[key] as PluralLabel).other).toBeTruthy());

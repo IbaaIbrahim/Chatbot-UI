@@ -146,6 +146,7 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
         || hasOpenConfirm(lastMessage?.steps)
         || waitsOnSessionsForUser(lastMessage?.steps, sessions);
     const showWorking = isBusy && !isWaitingForUser;
+    const lastFromUser = messages.map(message => message.role).lastIndexOf('user');
 
     return (
         <div className={`cb-main-chat ${className}`} style={style}>
@@ -174,6 +175,7 @@ export const MainChat: React.FC<MainChatProps> = ({ emptyComposer, welcomeIcon, 
                                             onContinue={message.onContinue ?? onContinue}
                                             isOutOfCredits={isOutOfCredits}
                                             isTurnComplete={!isLiveTurn}
+                                            isFollowedByUser={index < lastFromUser}
                                             shouldAnimate={false}
                                         />
                                     );

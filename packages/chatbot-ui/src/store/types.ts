@@ -125,7 +125,7 @@ export interface ChatSnapshot {
     staleClientCall: boolean;
 
     // --- Sessions (since 6.0, platform ADR-026) ---
-    /** What the sessions the open conversation started are doing, one for each call: what its cards show. */
+    /** What the sessions the open conversation started are doing, one for each call: what its rows show. */
     sessions: ChatSession[];
     /** The open conversation is one another started; `null` for a chat of the user's own. */
     openedSession: OpenedSession | null;
@@ -308,15 +308,11 @@ export interface ChatActions {
 
     /**
      * Starts the session an agent suggested in a step of the open conversation, and resolves
-     * once its card has it; rejects when the server refuses, or it does not appear. Since 6.0.
+     * once it is there; rejects when the server refuses, or it does not appear. Since 6.0.
      */
     startSession: (stepUuid: string) => Promise<void>;
-    /** Stops the turn a session is on, by its `ChatSession.job_uuid`; rejects when the server refuses. Since 6.0. */
-    stopSession: (jobUuid: string) => Promise<void>;
     /** Puts a hidden session among the user's chats; rejects when the server refuses. Since 6.0. */
     keepSession: (conversationId: string) => Promise<void>;
-    /** Answers what a session waits for (`ChatSession.waiting`), on that entry's own job. Since 6.0. */
-    decideSessionApproval: (jobUuid: string, approvalUuid: string, approved: boolean) => Promise<void>;
 
     newChat: () => void;
     selectConversation: (conversationId: string) => Promise<boolean>;

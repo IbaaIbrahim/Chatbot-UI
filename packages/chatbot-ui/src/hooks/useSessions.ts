@@ -5,7 +5,7 @@ import type { MessageProps } from '../components/MessageBubble/MessageBubble';
 import { awaitsItsSession, isSessionUnderWay, sessionCallsOf } from '../common/sessionCard';
 import { useRefreshEvery } from './useRefreshEvery';
 
-/** How often the cards are read again while a session works. */
+/** How often the sessions are read again while one works. */
 export const SESSIONS_REFRESH_SECONDS = 3;
 
 const NONE: ChatSessions = { sessions: [], turns: [], turn_expected: false };

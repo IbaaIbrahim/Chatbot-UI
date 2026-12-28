@@ -48,11 +48,6 @@
     max-width: none;
 }
 
-/* Clear of the avatar, which it reaches under when nothing is above it. */
-.cb-markdown-content > .cb-md-table.is-wide:first-child {
-    margin-top: var(--cb-space-4);
-}
-
 /* --- Its buttons ---------------------------------------------------------- */
 
 .cb-md-table-tools {

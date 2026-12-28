@@ -29,7 +29,7 @@ import { resolveToolDisplayName } from './toolConfig';
  *   2 times · loaded a skill · ran List Inspections");
  * - **opened**, it shows every step as before.
  *
- * Anything else ends a run and stays in view: the answer's text, a session's card,
+ * Anything else ends a run and stays in view: the answer's text, a session's row,
  * an approval waiting for the user, an error with its button, a notice. A run of one step is
  * drawn as that step — a section around a single row says nothing more.
  */

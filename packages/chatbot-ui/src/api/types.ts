@@ -422,27 +422,9 @@ export interface SessionMessage {
     files: Array<{ file_id: string; filename: string; content_type?: string | null }>;
 }
 
-/** Something a session waits on the user for: a held call, or whether to go on. */
-export interface SessionWaiting extends PendingApproval {
-    /**
-     * `tool_gate` is answered yes or no, on the card. A `sign_in` and a server's
-     * questions (`input_required`) are answered in the session itself.
-     */
-    kind?: string;
-    /** The server a `sign_in` is for. */
-    sign_in_server?: { uuid: string; name: string } | null;
-    /** The server whose questions these are (`input_required`). */
-    input_server?: { uuid: string; name: string } | null;
-    /** The job the answer goes to. */
-    job_uuid: string;
-    /** The session that waits: the card's own, or one that it started. */
-    session_id: string | null;
-    session_title: string | null;
-}
-
 /**
- * What a session is doing for one call of the chat (since 6.0): the card drawn for
- * that call. From `GET /v1/user/conversations/{id}/sessions`.
+ * What a session is doing for one call of the chat (since 6.0): the row drawn for that
+ * call. From `GET /v1/user/conversations/{id}/sessions`.
  */
 export interface ChatSession {
     /** The call: a step of this conversation. */
@@ -450,23 +432,16 @@ export interface ChatSession {
     /** The session, a conversation to open. */
     session_id: string;
     title: string | null;
-    /** Left out of the chat list, until the user keeps it or writes in it. */
-    hidden: boolean;
-    agent: ConversationAgent | null;
-    /** The turn that answers the call, and what stops it. */
+    /** The turn that answers the call. */
     job_uuid: string;
     /** A job's, or `queued` while the session is busy with another turn. */
     status: string;
-    error_code: string | null;
+    /** When that turn began; `null` until it has. */
     started_at: string | null;
-    ended_at: string | null;
-    tools: Array<{ tool_slug: string; calls: number }>;
-    /** The tool it is using now; `null` while the model writes, and once it ended. */
-    current_tool: string | null;
+    /** It waits for the user, or a session under it does. */
+    waiting: boolean;
     /** What it, and the sessions under it, spent. */
     credits_charged: number;
-    files: Array<{ file_id: string; job_uuid: string; filename: string; content_type: string | null; size_bytes: number }>;
-    waiting: SessionWaiting[];
 }
 
 /** What the platform says of a conversation's sessions, and of its own turns (since 6.0). */

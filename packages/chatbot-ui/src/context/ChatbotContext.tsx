@@ -1093,22 +1093,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             }
             throw new Error('The session did not start.');
         },
-        stopSession: async (jobUuid) => {
-            if (!gateway?.cancelJob) throw new Error('This client cannot stop a session.');
-            await gateway.cancelJob(jobUuid);
-            await refreshSessions();
-        },
         keepSession: async (conversationId) => {
             await keepConversation(conversationId);
             if (conversationId === currentConversationId) {
                 setOpenedSession(session => session && { ...session, hidden: false });
             }
             events.emit('conversation.kept', { conversationId });
-            await refreshSessions();
-        },
-        decideSessionApproval: async (jobUuid, approvalUuid, approved) => {
-            if (!gateway?.submitApproval) throw new Error('This client cannot answer an approval.');
-            await gateway.submitApproval(approvalUuid, approved ? 'approved' : 'denied', undefined, jobUuid);
             await refreshSessions();
         },
 
@@ -1272,10 +1262,7 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         rejectApproval: approvalUuid => latest.current.rejectApproval(approvalUuid),
         submitQuestionnaire: formatted => latest.current.submitQuestionnaire(formatted),
         startSession: stepUuid => latest.current.startSession(stepUuid),
-        stopSession: jobUuid => latest.current.stopSession(jobUuid),
         keepSession: conversationId => latest.current.keepSession(conversationId),
-        decideSessionApproval: (jobUuid, approvalUuid, approved) =>
-            latest.current.decideSessionApproval(jobUuid, approvalUuid, approved),
         newChat: () => latest.current.newChat(),
         selectConversation: id => latest.current.selectConversation(id),
         deleteConversation: id => latest.current.deleteConversation(id),

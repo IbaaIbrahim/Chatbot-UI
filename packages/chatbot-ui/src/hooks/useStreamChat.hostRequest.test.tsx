@@ -11,7 +11,7 @@ import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 /**
  * What a turn's transcript shows for a call, live. A host request shows nothing
  * of its own: the meta-tool it serves already has a row (from ``tool_request``,
- * under the same step uuid). A call that works through a session is its card.
+ * under the same step uuid). A call that works through a session is its row.
  *
  * Driven through the real hook with a client that replays a fixed list of
  * frames, shaped as `GatewayStreamClient` hands them to ``onEvent``.
@@ -99,7 +99,7 @@ describe('useStreamChat — host requests draw no row', () => {
         expect(steps.some(step => step.toolSlug === HOST_REQUEST_SLUG)).toBe(false);
     });
 
-    it("a call that works through a session is one card, settled by the session's answer", async () => {
+    it("a call that works through a session is one row, settled by the session's answer", async () => {
         const answer = { session_id: 's-1', title: 'Supplier research', status: 'completed', answer: 'Three.', files: [] };
         const started = event('tool_request', {
             step_uuid: 'step-start', tool_slug: 'start_session', dispatch_mode: 'session',

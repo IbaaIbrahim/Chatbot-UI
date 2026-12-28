@@ -151,7 +151,7 @@ closure to capture: every call acts on the current state.
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
-| `startSession(stepUuid)`, `stopSession(jobUuid)`, `keepSession(conversationId)`, `decideSessionApproval(jobUuid, approvalUuid, approved)` | A session's card, as its buttons do it: starts the session an agent suggested in a step (resolves once its card has it), stops the session's turn, puts a hidden session in the chat list, and answers what it waits for. Each rejects when the server refuses. Since 6.0. |
+| `startSession(stepUuid)`, `keepSession(conversationId)` | Starts the session an agent suggested in a step, and resolves once it is there; puts a hidden session in the chat list. Each rejects when the server refuses. Since 6.0. |
 | `newChat()` | Starts a new conversation (and leaves the Artifacts view for it). |
 | `selectConversation(id)` | Loads a conversation (and leaves the Artifacts view for it); resolves to `false` if it could not. |
 | `deleteConversation(id)` | Rejects when the server refuses, and then removes nothing. |
@@ -811,10 +811,8 @@ see [Meta-tool steps](#meta-tool-steps)); the activity section
 `activityRanTools`¹, `activityFailed`¹, `activitySeparator` — see
 [The activity section](#the-activity-section)); sessions, since 6.0
 (`sessionUntitled`, `sessionSuggested`, `sessionQueued`, `sessionStarting`, `sessionWorking`,
-`sessionUsingTool`, `sessionWaiting`, `sessionStopping`, `sessionDone`, `sessionFailed`,
-`sessionStopped`, `sessionMessageSent`, `sessionToolCalls`¹, `sessionStart`, `sessionOpen`,
-`sessionStop`, `sessionKeep`, `sessionShowAnswer`, `sessionHideAnswer`, `sessionActionFailed`,
-`sessionWaitingUnder`, `sessionNeedsSignIn`, `sessionHasQuestions`,
+`sessionWaiting`, `sessionDone`, `sessionFailed`, `sessionStopped`, `sessionMessageSent`,
+`sessionStart`, `sessionDoHere`, `sessionDoHereMessage`, `sessionActionFailed`, `sessionKeep`,
 `sessionMessageFrom`, `sessionMessageFromChat`, `sessionAnswerFrom`,
 `sessionAnswerFromSession`, `sessionBackTo`,
 `sessionBackToChat`, `sessionStartedFrom` — see
@@ -901,7 +899,7 @@ theme.
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
 `addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
-or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1439,7 +1437,7 @@ file as its row with its download. Either opens in the viewer.
   chat goes by these lists, never by the tool's name, and draws a file named twice in one
   answer once.
 - It stays in view under its closed [activity section](#the-activity-section). What a
-  [session](#sessions-work-done-in-another-chat) made is on its card.
+  [session](#sessions-work-done-in-another-chat) made is drawn once the agent shows it.
 - It needs `storageApiUrl` and `accessToken`: an image is fetched with the user's token
   once it comes near the visible part of the chat, any other file when it is opened. A
   `url` in the result is not used.
@@ -1639,7 +1637,7 @@ conversation draws it as it stood live:
 | --- | --- |
 | A `waiting` call, whatever it waits for | Its row, in progress. *In 5.1 and earlier it was drawn as failed.* |
 | A call held for an approval: a `waiting` step and a `pending_approvals` entry, joined by `waiting_ref` | The approval card once, where the step stands. |
-| A `waiting` call to a [session](#sessions-work-done-in-another-chat) | The session's card. |
+| A `waiting` call to a [session](#sessions-work-done-in-another-chat) | The session's row. |
 | A check-in, which has no step | Its card, after the steps. |
 | A `waiting` call of a turn that is over | Its row, failed: nothing will answer it any more. |
 | An unanswered questionnaire of the last turn | Its row, and the form, for as long as it waits. |
@@ -1745,8 +1743,8 @@ token:
 | `GET conversations?limit&offset&q&starred` | Recents, Starred and search; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
 | `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }`, `{ title }` or `{ hidden: false }` | Starring and renaming; *Keep in chats* (since 6.0). |
-| `GET conversations/{id}/sessions` | The state of a conversation's [sessions](#sessions-work-done-in-another-chat), for their cards, and its newest turns (since 6.0). |
-| `POST session-suggestions/{step}/start` | *Start* on a suggested session's card (since 6.0). |
+| `GET conversations/{id}/sessions` | What a conversation's [sessions](#sessions-work-done-in-another-chat) are doing, for their rows, and its newest turns (since 6.0). |
+| `POST session-suggestions/{step}/start` | *Start session* on a suggestion (since 6.0). |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
 | `DELETE conversations/{id}` | Deleting (204). |
@@ -1941,7 +1939,7 @@ tool, think — becomes a section, closed by default:
 | Opened | every step, drawn exactly as on its own (thinking, tool rows with their actions) |
 
 - **What ends a run, and stays in view:** the answer's text, a
-  [session's card](#sessions-work-done-in-another-chat), an approval waiting
+  [session's row](#sessions-work-done-in-another-chat), an approval waiting
   for the user, an error with its button, a notice. Text the agent writes between
   steps ("Let me check one more thing") splits the working into two sections.
 - **A run of one step** is drawn as that step: a section around one row adds
@@ -1973,47 +1971,63 @@ tool, think — becomes a section, closed by default:
 ## Sessions: work done in another chat
 
 Since 6.0 (platform ADR-026). An agent can hand work to another **session**: a chat of
-the same user that the platform starts, with its own turns, tools and credits. Each call
-that starts one or writes to one (`start_session`, `send_message`) is drawn as a card, live
-and after a reload. The agent waits for the session's answer, lets it work in the background
-while the chat goes on, or only suggests it.
+the same user that the platform starts, with its own turns, tools and credits. The agent
+waits for the session's answer, lets it work in the background while the chat goes on, or
+only suggests it.
 
-| On the card | |
+**Each call that starts one or writes to one** (`start_session`, `send_message`) is one row,
+live and after a reload: the session's name, what it is doing, and an arrow. A click
+anywhere on it opens the session. What the session did, said and made is not in the chat:
+the agent that asked for it tells the user, and shows them a file with `send_user_file`
+([The files of a call](#the-files-of-a-call)).
+
+| The row says | |
 | --- | --- |
-| Title and state | The session's name, and what it is doing: suggested, waiting for its turn (it is busy with another), starting, working (with the tool in use), waiting for you, done, failed or stopped. |
-| The task, and *Start* | On one that is only suggested. *Start* starts it in the background, from the call as the platform stored it. |
-| What it did | The agent, when the call chose another one; the tools it used and how often; its credits, with those of the sessions under it. |
-| Files | What it made, [drawn by type](#the-files-of-a-call). Needs `storageApiUrl` and `accessToken`. |
-| What it waits for | An approval, or whether to go on, is answered on the card. So is one of a session *under* it, which nobody has open. A server's sign-in or questions are only named: no chat draws them yet, so *Stop* is the way out. |
-| *Show answer* | What the session wrote. Closed at first: the agent that asked is the one that answers the user. |
-| *Open*, *Stop*, *Keep in chats* | Shows the session as a chat; stops its turn, which says *Stopping…* until the step it is in has ended; puts a hidden one in the chat list. |
+| Starting…, Working… | |
+| Waiting for its turn | The session is busy with another, and this call's message waits for that to end. |
+| Waiting for you | It needs an approval or an answer, or a session it started does. Open it to give it. |
+| Message sent | Until the first news of what it does with the message. |
+| Done, Failed, Stopped | |
+
+**One that is only suggested** is a question first: its title, the paragraph its task opens
+with, *Do it here* and *Start session*. *Start session* starts it in the background, from the
+call as the platform stored it. *Do it here* sends "Do it here: …" as the user's own
+message. Once the user has written something after it, it is a row as well, which opens the
+question again.
 
 - **Hidden** is how a session starts unless the agent says otherwise: it is not in the
-  list, and only its card opens it. *Keep in chats*, or writing in it, puts it there, with
-  "From “…”" under its title.
-- **An opened session** has a bar with the way back to the chat that started it. Its turn
-  begins with what that chat wrote, under "Message from “…”", never drawn as the user's
-  own words (`MessageProps.sessionMessage`).
+  list, and only its row opens it. *Keep in chats* on the opened session, or writing in it,
+  puts it there, with "From “…”" under its title.
+- **An opened session** has a bar with the way back to the chat that started it. What it
+  waits for is answered in it, and *Stop* stops it, as in any chat. Its turn begins with
+  what that chat wrote, under "Message from “…”", never drawn as the user's own words
+  (`MessageProps.sessionMessage`). A server's sign-in or questions are not drawn in any chat
+  yet, so *Stop* is the way out of those.
 - **An answer that comes back later** opens a turn of its own, which the platform starts.
-  The chat shows it by itself: "Answer from “…”", closed at first, then the agent's reply.
-  One that runs beside the user's own turn is drawn when that one has ended. Answers that
-  waited until the user wrote went into that turn, and stand above their message once the
-  conversation is read again.
-- **How the card stays current:** `GET conversations/{id}/sessions`, when such a call appears
+  The chat shows it by itself: the line "Answer from “…”", which opens the session, then the
+  agent's reply. One that runs beside the user's own turn is drawn when that one has ended.
+  Answers that waited until the user wrote went into that turn, and stand above their
+  message once the conversation is read again.
+- **In the agent's text** a session is a link that opens it here:
+  `[Supplier research](#session_<its id>)`, which the platform tells the agent to write.
+- **How the row stays current:** `GET conversations/{id}/sessions`, when such a call appears
   or settles and when a turn ends, and every 3 s while a session works or an answer is still
   to come, the chat is open and the tab is visible. The same reply names the conversation's
-  newest turns, which is how a page sees one that no tab sent.
-  `useChatState(s => s.sessions)` is the list of the cards.
+  newest turns, which is how a page sees one that no tab sent, and what each session spent,
+  which the usage panel counts. `useChatState(s => s.sessions)` is the list.
 - **A message to another chat of the user** asks first, the first time, and names that chat.
 - **The app's own tools are not offered to a session**: they run in the tab that sent a
   message, and nobody sent this one from a tab. The agent that started it applies the
   result with them. In a session the user writes in, their turn has every tool.
 - A turn that waits for a session waits for as long as it takes.
-- A client without `getSessions` still gets the card, from the call alone: title, state,
-  answer and files.
-- Restyle through `.cb-session-card` (`.is-suggested`, `.is-queued`, `.is-starting`,
-  `.is-working`, `.is-waiting`, `.is-done`, `.is-failed`, `.is-stopped`),
-  `.cb-session-message` and `.cb-session-bar`.
+- A client without `getSessions` still gets the row, from the call alone.
+- Restyle through `.cb-session-card` (`.is-queued`, `.is-starting`, `.is-working`,
+  `.is-waiting`, `.is-done`, `.is-failed`, `.is-stopped`, `.is-suggested`; `.is-link` when it
+  opens something), `.cb-session-suggestion`, `.cb-session-answer`, `.cb-session-message` and
+  `.cb-session-bar`.
+
+*Until 2026-12-28 the row was a card with the session's tools, credits, files, answer and
+approvals, and buttons to open, stop and keep it. It was never published.*
 
 ## Meta-tool steps
 
@@ -2365,7 +2379,7 @@ outrank.
 | --- | --- | --- |
 | `--cb-brand-primary` | `#6390f1` | The accent and everything derived from it: the hover, the gradient fill, the strong accent and the focus ring, the tints of every state (hover washes, the chosen conversation, open pills, halos), the soft accent edge, a chart's file tile. |
 | `--cb-brand-primary-hover` | the brand at 89%, toward black | A filled accent control under the pointer (send, launcher, questionnaire submit). |
-| `--cb-brand-gradient` | the brand to itself at 94%, toward black | The accent's gradient fill (launcher, assistant avatar, Save, scroll progress). Any `background-image` value. |
+| `--cb-brand-gradient` | the brand to itself at 94%, toward black | The accent's gradient fill (launcher, Save, scroll progress). Any `background-image` value. |
 | `--cb-brand-on-primary` | `#ffffff` | Text and icons on an accent fill. Set a dark one for a light brand. |
 | `--cb-brand-font-family` | `'Inter', system-ui, -apple-system, sans-serif` | The chat's typeface. |
 
@@ -2519,7 +2533,11 @@ an older platform's sub-agents.
 **What an app must change**
 
 - **A sub-agent's run is no longer drawn inside the turn.** The call that starts one is the
-  [card of a session](#sessions-work-done-in-another-chat).
+  [row of a session](#sessions-work-done-in-another-chat).
+- **The assistant's replies have no avatar and no name** (2026-12-28): a reply starts with its
+  text, on the chat's own edge. `MessageProps.senderName` and `labels.assistantName` are what
+  a screen reader says. Gone are `.cb-avatar-container`, `.cb-avatar-assistant`,
+  `.cb-avatar-muted` and `.cb-sender-name`.
 - **`share_with_sub_agents` is gone** from a tool's `definition`; the platform refuses
   nothing for it and reads nothing from it. A session gets none of the app's tools: a
   validator an agent needs to check its own work belongs on your MCP server.
@@ -2549,8 +2567,8 @@ an older platform's sub-agents.
   `sessions`. `RunUsage` is gone.
 
 **Added:** `GatewayStreamClient.getSessions`, `startSuggestedSession`, `keepConversation` and
-`cancelJob`; the `sessions` and `openedSession` state, four actions and `conversation.kept`; the
-types `ChatSession`, `ChatSessions`, `SessionWaiting`, `SessionMessage`, `ConversationLink`.
+`cancelJob`; the `sessions` and `openedSession` state, two actions and `conversation.kept`; the
+types `ChatSession`, `ChatSessions`, `SessionMessage`, `ConversationLink`; the icon `openSession`.
 
 **Changed on the way:** the composer's box stays open while a turn runs, so the next message can
 be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
@@ -3189,7 +3207,7 @@ in 4.0.
 | `AgentSwitcher`, `AgentSidebar` and their types (`AgentSwitcherProps`, `AgentSidebarProps`, `AgentSidebarItem`) | none — the server picks; a host that still lists agents builds its own from `client.listAgents()` |
 | `config.composer.agentSwitcher`, `config.composer.bottomSection` | none: nothing else sat in that strip or slot |
 | `labels.agentAuto`, `selectAgent`, `switchAgent` | none |
-| The hard-coded "Assistant" over a live reply | `labels.assistantName` |
+| The hard-coded "Assistant" over a live reply | `labels.assistantName` (since 6.0 read out by screen readers, and not drawn) |
 | `agentsLoading` holding the send button and turning a welcome prompt into composer text | none — nothing to wait for; prompts always send |
 | The agent restored from `sessionStorage` (`chatbot-ui.active-session`) | none — not persisted; bind it on each screen's client. A stored value is ignored and removed on the next write |
 | Tool switches stored per agent (`chatbot-ui:enabled-tools:<agent>` / `…:__agentless__`) | one key, `chatbot-ui:enabled-tools`; the agentless selection is read once and carried over |
