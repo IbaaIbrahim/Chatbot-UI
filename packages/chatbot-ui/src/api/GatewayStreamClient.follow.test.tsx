@@ -336,6 +336,27 @@ describe('followStream — what ends it when the stream does not', () => {
     });
 });
 
+describe('two turns of one conversation at once', () => {
+    it("leaves the other's words out of the one this tab sent, and its end too", async () => {
+        const events: StreamEvent[] = [];
+        const onComplete = vi.fn();
+        void newTab().sendMessage('hello', event => events.push(event), onComplete, vi.fn());
+        await pass(0);
+        platform.publish('token', { text: 'mine, ' });
+        // The platform started one with what a session answered.
+        platform.publish('token', { text: 'theirs, ' }, 'job-2');
+        platform.publish('end', {}, 'job-2');
+        await pass(2_000);
+        expect(onComplete).not.toHaveBeenCalled();
+
+        platform.publish('token', { text: 'and mine again' });
+        platform.publish('end');
+        await pass(0);
+        expect(events.filter(event => event.type === 'token').map(event => event.data.content).join('')).toBe('mine, and mine again');
+        expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('client tools with two tabs listening', () => {
     const tool = () => vi.fn(async () => ({ applied: true }));
 

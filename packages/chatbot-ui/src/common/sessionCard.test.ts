@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ChatSession, SessionWaiting } from '../api/types';
 import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 import {
+    awaitsItsSession,
     isSessionUnderWay,
     sessionAnswerOf,
     sessionFilesOf,
     sessionIdOf,
     sessionStateOf,
+    sessionTaskOf,
     sessionTitleOf,
     waitsOnSessionsForUser,
 } from './sessionCard';
@@ -37,6 +39,7 @@ const answered = (status: string, more: object = {}) =>
 
 describe('sessionStateOf', () => {
     it.each([
+        ['queued', { status: 'queued', started_at: null }],
         ['starting', { status: 'accepted', started_at: null }],
         ['working', {}],
         ['waiting', { waiting: [approval] }],
@@ -59,6 +62,11 @@ describe('sessionStateOf', () => {
     it('goes by the call alone when nothing was read', () => {
         expect(sessionStateOf(call(), null, false)).toBe('starting');
         expect(sessionStateOf(answered('completed'), null, true)).toBe('done');
+        // It did not wait: nothing has started, a message went out, or a session works.
+        const said = (status: string) => call({ toolStatus: 'completed', toolResult: { title: 'Research', status } });
+        expect(sessionStateOf(said('suggested'), null, true)).toBe('suggested');
+        expect(sessionStateOf(said('sent'), null, true)).toBe('sent');
+        expect([false, true].map(isTurnOver => sessionStateOf(said('started'), null, isTurnOver))).toEqual(['starting', 'unknown']);
         // Refused before there was a session, and never sent before the turn was stopped.
         expect(sessionStateOf(call({ toolStatus: 'failed', toolResult: { error_code: 'x' } }), null, false)).toBe('failed');
         expect(sessionStateOf(call(), null, true)).toBe('stopped');
@@ -87,12 +95,25 @@ describe('what the card names', () => {
         expect(sessionAnswerOf(call())).toBe('');
         expect(sessionFilesOf(call(), null, urlOf)).toEqual([]);
     });
+
+    it('is the task of one that is only suggested', () => {
+        expect(sessionTaskOf(call({ toolArgs: { title: 'Research', prompt: ' Find three. ' } }))).toBe('Find three.');
+        expect(sessionTaskOf(call())).toBe('');
+    });
 });
 
 describe('what the chat does meanwhile', () => {
     it('asks again while a session has a turn to end', () => {
-        expect(['accepted', 'processing', 'completed', 'cancelled', 'failed', 'expired']
-            .filter(status => isSessionUnderWay(session({ status })))).toEqual(['accepted', 'processing']);
+        expect(['accepted', 'queued', 'processing', 'completed', 'cancelled', 'failed', 'expired']
+            .filter(status => isSessionUnderWay(session({ status })))).toEqual(['accepted', 'queued', 'processing']);
+    });
+
+    it('and for one it started that was not there yet when it asked', () => {
+        const started = call({ toolStatus: 'completed', toolResult: { session_id: 's-1', status: 'started' } });
+        expect(awaitsItsSession(started, [])).toBe(true);
+        expect(awaitsItsSession(call({ toolResult: { session_id: 's-1', status: 'sent' } }), [])).toBe(true);
+        expect(awaitsItsSession(started, [session()])).toBe(false);
+        expect(awaitsItsSession(answered('completed'), [])).toBe(false);
     });
 
     it('works on nothing only when every call still out is a session that waits for the user', () => {

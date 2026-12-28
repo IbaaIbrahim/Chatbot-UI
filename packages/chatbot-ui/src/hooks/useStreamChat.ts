@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { StreamChatClient, StreamEvent, StreamOutcome } from '../api/StreamClient';
 import { MessageProps, MessageStep, type LocalizedText } from '../components/MessageBubble/MessageBubble';
-import { AttachedFile, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
+import { AttachedFile, PendingApproval, SendMessageOptions, UsageFigures, UsagePayload } from '../api/types';
 import { turnUsage } from '../common/usageSummary';
 import { resolveToolDisplayName } from '../common/toolConfig';
 import { isLegacyHostRequest } from '../common/metaTools';
@@ -11,6 +11,7 @@ import { resolveStorageAttachmentFileUrl } from '../common/attachmentUtils';
 import { DEFAULT_LABELS, formatLabel, type ChatLabels } from '../common/labels';
 import { createChatFormat, describeLabelledError } from '../common/i18n';
 import { isCreditStop } from '../common/creditStop';
+import { keepingIds } from '../common/shownTurns';
 import type { FollowedTurn } from '../common/runningTurn';
 
 export interface UseStreamChatOptions {
@@ -74,10 +75,22 @@ export function describeApprovalRequest(
     toolSlug: string,
     toolInput: any,
     dispatchMode?: string,
-    labels: Pick<ChatLabels, 'approvalInApp' | 'approvalOnServer' | 'approvalInAppWith' | 'approvalOnServerWith'> = DEFAULT_LABELS,
+    labels: Pick<
+        ChatLabels,
+        | 'approvalInApp' | 'approvalOnServer' | 'approvalInAppWith' | 'approvalOnServerWith'
+        | 'approvalMessageTo' | 'approvalMessageToChat'
+    > = DEFAULT_LABELS,
     /** What `{tool}` says: the tool's name as the chat shows it. Its slug without one. */
     toolName: string = toolSlug,
+    /** The conversation a held message is for, which its arguments name only by an id. */
+    toSession?: PendingApproval['to_session'],
 ): string {
+    if (toSession) {
+        const lead = toSession.title
+            ? formatLabel(labels.approvalMessageTo, { title: toSession.title })
+            : labels.approvalMessageToChat;
+        return `${lead}\n${clip(String(toolInput?.message ?? ''))}`;
+    }
     const inApp = dispatchMode === 'client';
     const entries = toolInput && typeof toolInput === 'object'
         ? Object.entries(toolInput as Record<string, any>)
@@ -91,10 +104,12 @@ export function describeApprovalRequest(
             return `${key}: ${shown}`;
         })
         .join('\n');
-    const clipped = rendered.length > MAX_APPROVAL_ARGS_CHARS
-        ? `${rendered.slice(0, MAX_APPROVAL_ARGS_CHARS)}…`
-        : rendered;
-    return `${formatLabel(inApp ? labels.approvalInAppWith : labels.approvalOnServerWith, { tool: toolName })}\n${clipped}`;
+    return `${formatLabel(inApp ? labels.approvalInAppWith : labels.approvalOnServerWith, { tool: toolName })}\n${clip(rendered)}`;
+}
+
+/** What is asked about, as much of it as the card has room for. */
+function clip(text: string): string {
+    return text.length > MAX_APPROVAL_ARGS_CHARS ? `${text.slice(0, MAX_APPROVAL_ARGS_CHARS)}…` : text;
 }
 
 /**
@@ -530,7 +545,7 @@ export const useStreamChat = ({
             // Rendered as a 'confirm-request' step whose toolCallId is the
             // approval_uuid, which is what submitApproval needs back.
             if (event.type === 'approval_request') {
-                const { approval_uuid, tool_slug, tool_name, tool_input, dispatch_mode } =
+                const { approval_uuid, tool_slug, tool_name, tool_input, dispatch_mode, to_session } =
                     event.data?.payload ?? {};
                 if (approval_uuid && tool_slug) {
                     const owningJob = event.data?.job_uuid;
@@ -540,7 +555,8 @@ export const useStreamChat = ({
                     // The card's title is the tool's name, worked out when
                     // drawn; its words follow the language in force.
                     const describe: LocalizedText = ({ format, toolName }) => describeApprovalRequest(
-                        tool_slug, tool_input, dispatch_mode, format.labels, toolName(tool_slug, tool_name || undefined)
+                        tool_slug, tool_input, dispatch_mode, format.labels, toolName(tool_slug, tool_name || undefined),
+                        to_session,
                     );
                     editSteps(steps => [...steps, {
                         id: approval_uuid,
@@ -1064,7 +1080,7 @@ export const useStreamChat = ({
         messages: MessageProps[],
         approvalJobs?: Map<string, string>,
     ) => {
-        setMessages(messages);
+        setMessages(shown => keepingIds(messages, shown));
         setIsThinking(false);
         assistantIdRef.current = null;
         currentUserMessageIdRef.current = null;

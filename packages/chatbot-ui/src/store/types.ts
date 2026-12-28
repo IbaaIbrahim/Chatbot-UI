@@ -306,6 +306,11 @@ export interface ChatActions {
     rejectApproval: (approvalUuid: string) => void;
     submitQuestionnaire: (formattedAnswers: string) => void;
 
+    /**
+     * Starts the session an agent suggested in a step of the open conversation, and resolves
+     * once its card has it; rejects when the server refuses, or it does not appear. Since 6.0.
+     */
+    startSession: (stepUuid: string) => Promise<void>;
     /** Stops the turn a session is on, by its `ChatSession.job_uuid`; rejects when the server refuses. Since 6.0. */
     stopSession: (jobUuid: string) => Promise<void>;
     /** Puts a hidden session among the user's chats; rejects when the server refuses. Since 6.0. */

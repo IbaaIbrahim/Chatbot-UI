@@ -1,7 +1,7 @@
 import { StreamChatClient, StreamEvent, StreamOutcome } from './StreamClient';
 import { ConversationClient } from './ConversationClient';
 import {
-    ChatSession,
+    ChatSessions,
     ConversationDetail,
     ConversationListFilters,
     ConversationListResponse,
@@ -1073,8 +1073,13 @@ export class GatewayStreamClient implements StreamChatClient {
     // `getSessions` is what offers a card's state: the provider checks for it.
 
     /** What the sessions a conversation started are doing, one entry for each call that wrote to one. */
-    async getSessions(conversationId: string): Promise<ChatSession[]> {
+    async getSessions(conversationId: string): Promise<ChatSessions> {
         return this.conversationClient.getSessions(conversationId);
+    }
+
+    /** Start the session an agent suggested in this step; the conversation's sessions have it a moment later. */
+    async startSuggestedSession(stepUuid: string): Promise<void> {
+        return this.conversationClient.startSuggestedSession(stepUuid);
     }
 
     /** Put a hidden session among the user's chats; resolves to its summary. */
@@ -1491,16 +1496,13 @@ export class GatewayStreamClient implements StreamChatClient {
                         try { payload = JSON.parse(event.payload_json); } catch { }
                     }
 
-                    // On a resume only, ignore frames from another turn.
-                    //
-                    // A replay starts at the turn's boundary but the stream is
-                    // scoped to the whole conversation, so a *later* turn's
-                    // frames can appear in the same read — and Stream Edge
-                    // decides to close from the frame alone, without regard to
-                    // which job it came from, so a foreign ``end`` would cut this
-                    // replay off mid-turn. The live path is left unfiltered: it
-                    // starts at the tail, where the hazard does not arise.
-                    if (opts.isResume && event.job_uuid && String(event.job_uuid) !== session.jobId) {
+                    // Another turn's frame is no part of this one. The stream is the
+                    // whole conversation's, and two of its turns can be open at once:
+                    // the platform starts one when a session's answer comes back.
+                    // Stream Edge has sent each connection its own turn alone since
+                    // 2026-12-28; before that, another turn's ``end`` closed it too,
+                    // and the reconnect goes on from here.
+                    if (event.job_uuid && String(event.job_uuid) !== session.jobId) {
                         continue;
                     }
 
@@ -1547,7 +1549,7 @@ export class GatewayStreamClient implements StreamChatClient {
                     // interactive form — see _handleClientToolCall). A call
                     // another tab answers is only drawn.
                     const runsElsewhere = event.type === 'client_tool_call'
-                        && this._runsElsewhere(session, event, payload);
+                        && this._runsElsewhere(session, payload);
                     if (event.type === 'client_tool_call' && !runsElsewhere) {
                         this._onClientToolCall(session, event, payload, opts);
                     }
@@ -1696,15 +1698,13 @@ export class GatewayStreamClient implements StreamChatClient {
     /**
      * Whether a client tool call belongs to another tab.
      *
-     * Every tab reading a conversation gets every call made in it, so without
-     * this a call would run once per tab: twice the side effect in the host
-     * application, although the gateway takes only the first answer. The tab
-     * that sent the turn is the one that answers. So a tab that follows runs
-     * nothing but the questionnaire, and a tab reading its own turn leaves alone
-     * a call from a turn it did not send.
+     * Every tab reading a turn gets every call made in it, so without this a call
+     * would run once per tab: twice the side effect in the host application,
+     * although the gateway takes only the first answer. The tab that sent the turn
+     * is the one that answers. So a tab that follows runs nothing but the
+     * questionnaire.
      */
-    private _runsElsewhere(session: StreamSession, event: any, payload: any): boolean {
-        if (event.job_uuid && String(event.job_uuid) !== session.jobId) return true;
+    private _runsElsewhere(session: StreamSession, payload: any): boolean {
         return session.follows && payload?.tool_slug !== QUESTIONNAIRE_TOOL_SLUG;
     }
 

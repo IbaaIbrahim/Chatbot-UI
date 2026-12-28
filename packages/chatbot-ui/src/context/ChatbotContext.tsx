@@ -57,6 +57,10 @@ const TITLE_REFRESH_DELAYS_MS = [3000, 8000];
 /** How often a user with no credits left is asked about again while the chat is in view. */
 const CREDITS_RECHECK_SECONDS = 30;
 
+/** How often, and how far apart, the sessions are read for one that was just started. */
+const START_READS = 10;
+const START_READ_PAUSE_MS = 1000;
+
 const CONFIG_GROUPS = ['icons', 'header', 'composer', 'sidebar', 'greeting', 'markdown'] as const;
 const CONFIG_LISTS = ['suggestions', 'quickActions', 'featureCards'] as const;
 
@@ -451,6 +455,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         getLanguage,
     });
 
+    const isBusy = isThinking || isResuming;
+
     // Answered in another tab: the form goes, as there is nothing left to answer.
     const pendingStepUuid = pendingQuestionnaire?.stepUuid;
     useEffect(() => {
@@ -503,18 +509,18 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     }, [isSidebarOpen, sidebarOpenProp, onSidebarOpenChange]);
 
     // --- Sessions: what the ones this chat started are doing (since 6.0) ---
-    const { sessions, refreshSessions } = useSessions({
+    const { sessions, turns, refreshSessions } = useSessions({
         gateway,
         conversationId: currentConversationId,
         messages,
         isOpen,
-        isBusy: isThinking || isResuming,
+        isBusy,
     });
     const [openedSession, setOpenedSession] = useState<OpenedSession | null>(null);
 
     const usageSummary = useMemo(
-        () => summarizeUsage(messages, isThinking || isResuming, sessions),
-        [messages, isThinking, isResuming, sessions]
+        () => summarizeUsage(messages, isBusy, sessions),
+        [messages, isBusy, sessions]
     );
 
     // --- Credit usage: the user's own allowance, read when the dialog opens ---
@@ -651,13 +657,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     // turn is what spends it, and the next one may not be admitted.
     const wasBusyRef = useRef(false);
     useEffect(() => {
-        const busy = isThinking || isResuming;
-        if (wasBusyRef.current && !busy) {
+        if (wasBusyRef.current && !isBusy) {
             focusComposer();
             if (creditAlertsOn) void refreshCredits();
         }
-        wasBusyRef.current = busy;
-    }, [isThinking, isResuming, focusComposer, creditAlertsOn, refreshCredits]);
+        wasBusyRef.current = isBusy;
+    }, [isBusy, focusComposer, creditAlertsOn, refreshCredits]);
 
     const titleRefreshTimers = useRef<number[]>([]);
     useEffect(() => () => titleRefreshTimers.current.forEach(timer => window.clearTimeout(timer)), []);
@@ -758,14 +763,11 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         ]
     );
 
-    // What is on screen: the conversation's last turn, and its `updated_at` when that
-    // was last compared with the server's.
-    const shownTurnRef = useRef<string | null>(null);
+    // The open conversation's `updated_at` when it was last compared with the server's.
     const comparedRef = useRef<{ id: string; updatedAt: string } | null>(null);
 
     const showConversation = useCallback(
         async (id: string, { messages, detail }: { messages: MessageProps[]; detail: ConversationDetail }) => {
-            shownTurnRef.current = lastTurnOf(detail.jobs)?.uuid ?? null;
             comparedRef.current = { id, updatedAt: detail.updated_at };
             setPendingQuestionnaire(null);
             setStaleClientCall(false);
@@ -778,13 +780,43 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         [loadConversation, applyLoadedConversation]
     );
 
+    const isBusyRef = useRef(false);
+    isBusyRef.current = isBusy;
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
+
+    /** Whether this page draws a turn of the open conversation, or has just sent it. */
+    const isTurnShown = useCallback(
+        (id: string, jobUuid: string) => jobUuid === gateway?.getLastJobId?.(id)
+            || messagesRef.current.some(message => message.jobUuid === jobUuid),
+        [gateway]
+    );
+
+    /**
+     * Draw the open conversation again if it has a turn this page does not show, and
+     * follow that turn, as when the conversation is opened. Never under a live turn:
+     * what came beside it is drawn once it is over.
+     */
+    const showNewTurns = useCallback(async (id: string) => {
+        const loaded = await readConversation(id);
+        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
+        comparedRef.current = { id, updatedAt: loaded.detail.updated_at };
+        if (!loaded.detail.jobs.every(job => isTurnShown(id, job.uuid))) await showConversation(id, loaded);
+    }, [gateway, readConversation, isTurnShown, showConversation]);
+
+    // A turn no tab sent: the platform starts one with what a session answered.
+    useEffect(() => {
+        const id = currentConversationId;
+        if (!id || isBusy || turns.every(turn => isTurnShown(id, turn))) return;
+        // It also moved the conversation up the list.
+        showNewTurns(id).then(refreshQuietly)
+            .catch(error => console.error('[ChatbotProvider] could not show a new turn', error));
+    }, [currentConversationId, isBusy, turns, isTurnShown, showNewTurns, refreshQuietly]);
+
     /**
      * Ask what changed elsewhere (`refreshIntervalSeconds`): the list, and the open
-     * conversation when the list says it moved. A turn this page has not shown is then
-     * drawn and followed, as when the conversation is opened.
+     * conversation when the list says it moved.
      */
-    const isBusyRef = useRef(false);
-    isBusyRef.current = isThinking || isResuming;
     const checkForUpdates = useCallback(async () => {
         const newest = await refreshQuietly();
         const id = gateway?.getConversationId?.() ?? null;
@@ -792,15 +824,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         // A turn on this page is already live, and the list is read again when it ends.
         if (!id || !updatedAt || isBusyRef.current) return;
         if (comparedRef.current?.id === id && comparedRef.current.updatedAt === updatedAt) return;
-
-        const loaded = await readConversation(id);
-        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
-        comparedRef.current = { id, updatedAt };
-        const last = lastTurnOf(loaded.detail.jobs)?.uuid ?? null;
-        if (last && last !== shownTurnRef.current && last !== gateway?.getLastJobId?.(id)) {
-            await showConversation(id, loaded);
-        }
-    }, [gateway, refreshQuietly, readConversation, showConversation]);
+        await showNewTurns(id);
+    }, [gateway, refreshQuietly, showNewTurns]);
     useRefreshEvery(refreshIntervalSeconds, isOpen && Boolean(gateway), checkForUpdates);
 
     const handleSelectConversation = useCallback(
@@ -1057,6 +1082,17 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         rejectApproval,
         submitQuestionnaire,
 
+        startSession: async (stepUuid) => {
+            if (!gateway?.startSuggestedSession) throw new Error('This client cannot start a session.');
+            await gateway.startSuggestedSession(stepUuid);
+            // Accepted, and written a moment later.
+            for (let read = 0; read < START_READS; read += 1) {
+                const started = await refreshSessions();
+                if (started?.some(session => session.step_uuid === stepUuid)) return;
+                await new Promise(resolve => window.setTimeout(resolve, START_READ_PAUSE_MS));
+            }
+            throw new Error('The session did not start.');
+        },
         stopSession: async (jobUuid) => {
             if (!gateway?.cancelJob) throw new Error('This client cannot stop a session.');
             await gateway.cancelJob(jobUuid);
@@ -1235,6 +1271,7 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         confirmApproval: approvalUuid => latest.current.confirmApproval(approvalUuid),
         rejectApproval: approvalUuid => latest.current.rejectApproval(approvalUuid),
         submitQuestionnaire: formatted => latest.current.submitQuestionnaire(formatted),
+        startSession: stepUuid => latest.current.startSession(stepUuid),
         stopSession: jobUuid => latest.current.stopSession(jobUuid),
         keepSession: conversationId => latest.current.keepSession(conversationId),
         decideSessionApproval: (jobUuid, approvalUuid, approved) =>

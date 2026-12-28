@@ -70,7 +70,9 @@ describe('jobsToMessageProps — a waiting call', () => {
 });
 
 describe('jobsToMessageProps — a turn another session started', () => {
-    const message = { sender: { uuid: 'chat-1', title: 'Quarterly report' }, text: 'Compare the prices.', files: [] };
+    const message = {
+        kind: 'message' as const, sender: { uuid: 'chat-1', title: 'Quarterly report' }, text: 'Compare the prices.', files: [],
+    };
 
     it("opens with that chat's message, and with no words of the user", () => {
         const [first, answer] = jobsToMessageProps([job([step()], { user_prompt: '', session_messages: [message] })]);

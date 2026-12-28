@@ -1,5 +1,5 @@
 /* The card of a call that works through another session, the line that says what
-   another chat wrote, and the bar above a session that is opened. */
+   another chat wrote or answered, and the bar above a session that is opened. */
 
 .cb-session-card {
     --cb-session-mark-size: 14px;
@@ -92,6 +92,22 @@
     font-size: var(--cb-text-xs);
 }
 
+/* What a suggested session would be asked. */
+.cb-session-card-task {
+    max-height: 9em;
+    overflow-y: auto;
+    margin-inline-start: calc(var(--cb-session-mark-size) + var(--cb-space-2));
+    color: var(--cb-text-secondary);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.cb-session-card-task:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
 .cb-session-card-actions {
     display: flex;
     flex-wrap: wrap;
@@ -142,6 +158,11 @@
     background: var(--cb-surface-hover);
 }
 
+:root .cb-session-card-actions button.is-main {
+    border-color: var(--cb-accent-strong);
+    color: var(--cb-text-primary);
+}
+
 :root .cb-session-card-actions button:disabled {
     opacity: 0.5;
     cursor: default;
@@ -177,7 +198,7 @@
     color: var(--cb-text-secondary);
 }
 
-/* --- What another chat wrote ---------------------------------------------- */
+/* --- What another chat wrote, or answered --------------------------------- */
 
 .cb-session-message {
     margin-block: var(--cb-space-3);

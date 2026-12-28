@@ -252,6 +252,7 @@ export type {
     ConversationLink,
     ConversationDetail,
     ChatSession,
+    ChatSessions,
     SessionMessage,
     SessionWaiting,
     ConversationJob,

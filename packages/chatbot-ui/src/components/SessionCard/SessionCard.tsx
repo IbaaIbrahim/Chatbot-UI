@@ -7,6 +7,7 @@ import {
     sessionFilesOf,
     sessionIdOf,
     sessionStateOf,
+    sessionTaskOf,
     sessionTitleOf,
     type SessionState,
 } from '../../common/sessionCard';
@@ -21,13 +22,17 @@ import type { LocalizeContext, MessageStep } from '../MessageBubble/MessageBubbl
 
 const { useMemo, useState } = React;
 
-const STATE_LABEL: Record<SessionState, LabelKey> = {
+/** What the card says the session is doing; nothing for one the platform says no more of. */
+export const SESSION_STATE_LABEL: Record<Exclude<SessionState, 'unknown'>, LabelKey> = {
+    suggested: 'sessionSuggested',
+    queued: 'sessionQueued',
     starting: 'sessionStarting',
     working: 'sessionWorking',
     waiting: 'sessionWaiting',
     done: 'sessionDone',
     failed: 'sessionFailed',
     stopped: 'sessionStopped',
+    sent: 'sessionMessageSent',
 };
 
 export interface SessionCardProps {
@@ -45,7 +50,8 @@ export interface SessionCardProps {
  * have open to see.
  *
  * What the session wrote stays behind *Show answer*: the agent that asked for it is
- * the one that answers the user.
+ * the one that answers the user. One that is only suggested shows its task, and starts
+ * when the user says so.
  */
 export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurnOver = false }) => {
     const session = useSession(step.id);
@@ -56,6 +62,7 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
     const [isAnswerOpen, setAnswerOpen] = useState(false);
     const [hasFailed, setHasFailed] = useState(false);
     const [isStopAsked, setStopAsked] = useState(false);
+    const [isStartAsked, setStartAsked] = useState(false);
 
     /** Whether it worked; the card says so when it did not. */
     const attempt = async (request: Promise<unknown>): Promise<boolean> => {
@@ -70,7 +77,8 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
         }
     };
 
-    const state = sessionStateOf(step, session, isTurnOver);
+    const told = sessionStateOf(step, session, isTurnOver);
+    const state = told === 'suggested' && isStartAsked ? 'starting' : told;
     const sessionId = sessionIdOf(step, session);
     const title = sessionTitleOf(step, session) ?? labels.sessionUntitled;
     const answer = sessionAnswerOf(step);
@@ -78,12 +86,18 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
         () => (storage ? sessionFilesOf(step, session, (job, file) => storage.fileDownloadUrl(job, file)) : []),
         [storage, step, session],
     );
+    const task = told === 'suggested' ? sessionTaskOf(step) : '';
     const isUnderWay = state === 'starting' || state === 'working';
     // A session stops between two steps, so what it is doing now ends first.
-    const isStopping = isStopAsked && isUnderWay;
+    const isStopping = isStopAsked && (isUnderWay || state === 'queued');
     const stop = async (stopped: Promise<void>) => {
         setStopAsked(true);
         if (!await attempt(stopped)) setStopAsked(false);
+    };
+    const start = async (started: Promise<void>) => {
+        setStartAsked(true);
+        await attempt(started);
+        setStartAsked(false);
     };
     const did = [
         // Named only when the call chose another agent: otherwise it is this chat's own.
@@ -103,16 +117,28 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
                 </span>
                 <div className="cb-session-card-text">
                     <div className="cb-session-card-title cb-bidi" dir={estimateDirection(title)}>{title}</div>
-                    <div className="cb-session-card-state" role="status">
-                        {isStopping
-                            ? labels.sessionStopping
-                            : state === 'working' && session?.current_tool
-                                ? formatLabel(labels.sessionUsingTool, { tool: toolName(session.current_tool) })
-                                : labels[STATE_LABEL[state]] as string}
-                    </div>
+                    {state !== 'unknown' && (
+                        <div className="cb-session-card-state" role="status">
+                            {isStopping
+                                ? labels.sessionStopping
+                                : state === 'working' && session?.current_tool
+                                    ? formatLabel(labels.sessionUsingTool, { tool: toolName(session.current_tool) })
+                                    : labels[SESSION_STATE_LABEL[state]] as string}
+                        </div>
+                    )}
                 </div>
                 {actions && (
                     <div className="cb-session-card-actions">
+                        {told === 'suggested' && (
+                            <button
+                                type="button"
+                                className="is-main"
+                                disabled={isStartAsked}
+                                onClick={() => void start(actions.startSession(step.id))}
+                            >
+                                {labels.sessionStart}
+                            </button>
+                        )}
                         {sessionId && (
                             <button type="button" onClick={() => void actions.selectConversation(sessionId)}>
                                 {labels.sessionOpen}
@@ -123,7 +149,7 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
                                 {labels.sessionKeep}
                             </button>
                         )}
-                        {session && (isUnderWay || state === 'waiting') && (
+                        {session && (isUnderWay || state === 'waiting' || state === 'queued') && (
                             <button
                                 type="button"
                                 // Not taken away: the button beside it would slide under the pointer.
@@ -137,6 +163,12 @@ export const SessionCard: React.FC<SessionCardProps> = ({ step, toolName, isTurn
                 )}
             </div>
 
+            {task && (
+                // Written for the session, so it can be long: it scrolls, and a keyboard reaches it.
+                <div className="cb-session-card-task" tabIndex={0}>
+                    <div className="cb-bidi" dir={estimateDirection(task)}>{task}</div>
+                </div>
+            )}
             {did && <div className="cb-session-card-did"><span dir="auto">{did}</span></div>}
             {hasFailed && <div className="cb-session-card-error" role="alert">{labels.sessionActionFailed}</div>}
 
