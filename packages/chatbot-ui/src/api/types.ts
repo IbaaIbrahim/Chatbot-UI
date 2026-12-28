@@ -407,10 +407,17 @@ export interface ConversationAgent {
     name: string;
 }
 
-/** What another session wrote to this one, which a turn answered (since 6.0). */
+/** What another session sent this one, which a turn took (since 6.0). */
 export interface SessionMessage {
-    /** The chat that sent it, named as it was called then; `null` when no chat did. */
-    sender: ConversationLink | null;
+    /** A `message` it wrote, or the `answer` of a session this chat had not waited for. */
+    kind: 'message' | 'answer';
+    /**
+     * The conversation that sent it, named as it was called then; `null` when none did.
+     * A session that never came to be has no `uuid`.
+     */
+    sender: { uuid: string | null; title: string | null } | null;
+    /** How the turn an answer comes from ended; `text` says why when it is not `completed`. */
+    status?: string | null;
     text: string;
     files: Array<{ file_id: string; filename: string; content_type?: string | null }>;
 }
@@ -448,6 +455,7 @@ export interface ChatSession {
     agent: ConversationAgent | null;
     /** The turn that answers the call, and what stops it. */
     job_uuid: string;
+    /** A job's, or `queued` while the session is busy with another turn. */
     status: string;
     error_code: string | null;
     started_at: string | null;
@@ -459,6 +467,15 @@ export interface ChatSession {
     credits_charged: number;
     files: Array<{ file_id: string; job_uuid: string; filename: string; content_type: string | null; size_bytes: number }>;
     waiting: SessionWaiting[];
+}
+
+/** What the platform says of a conversation's sessions, and of its own turns (since 6.0). */
+export interface ChatSessions {
+    sessions: ChatSession[];
+    /** The conversation's newest turns, oldest first, by which a page sees one it did not send. */
+    turns: string[];
+    /** The platform will start another: a session's answer is still to come, or waits to open it. */
+    turn_expected: boolean;
 }
 
 /**
@@ -478,6 +495,8 @@ export interface PendingApproval {
     tool_input: any;
     /** Where the call would run — ``kafka``/``inline`` on the server, ``client`` here. */
     dispatch_mode: string;
+    /** The conversation a held message is for: the call names it only by its id (since 6.0). */
+    to_session?: { session_id: string; title: string | null } | null;
 }
 
 /**

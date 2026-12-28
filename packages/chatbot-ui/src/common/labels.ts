@@ -281,6 +281,10 @@ export interface ChatLabels extends DeprecatedLabels {
     /** The card of a session nobody named. */
     sessionUntitled: string;
     // What the session is doing.
+    /** The agent suggests it; it starts when the user says so. */
+    sessionSuggested: string;
+    /** It is busy with another turn, and this call's message waits for it. */
+    sessionQueued: string;
     sessionStarting: string;
     sessionWorking: string;
     /** The same, while it uses `{tool}`. */
@@ -293,9 +297,13 @@ export interface ChatLabels extends DeprecatedLabels {
     sessionFailed: string;
     /** The user stopped it. */
     sessionStopped: string;
+    /** Its message went out, before the first news of what it does with it. */
+    sessionMessageSent: string;
     /** One tool it used: `{name}`, `{count}` times. */
     sessionToolCalls: PluralLabel;
     // The card's buttons.
+    /** Starts a suggested session. */
+    sessionStart: string;
     sessionOpen: string;
     sessionStop: string;
     /** Puts a hidden session in the chat list. Also on the session itself, opened. */
@@ -314,6 +322,10 @@ export interface ChatLabels extends DeprecatedLabels {
     sessionMessageFrom: string;
     /** The same, from a chat without a title. */
     sessionMessageFromChat: string;
+    /** Above the answer of a session this chat had not waited for: `{title}`. */
+    sessionAnswerFrom: string;
+    /** The same, from a session without a title. */
+    sessionAnswerFromSession: string;
     /** On an opened session, the way back to the chat that started it: `{title}`. */
     sessionBackTo: string;
     /** The same, to a chat without a title. */
@@ -672,6 +684,10 @@ export interface ChatLabels extends DeprecatedLabels {
     /** The same with its arguments, which follow on the next lines: `{tool}`. */
     approvalInAppWith: string;
     approvalOnServerWith: string;
+    /** Above a message it wants to send to another chat of the user, `{title}`. Since 6.0. */
+    approvalMessageTo: string;
+    /** The same, to a chat without a title. Since 6.0. */
+    approvalMessageToChat: string;
     /** A turn that failed with no reason given. */
     errorGeneric: string;
     /** A turn stopped because the user's or the organization's credits ran out. Since 5.2. */
@@ -820,6 +836,8 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameSendUserFile: string;
     /** `start_session`. Since 6.0. */
     toolNameStartSession: string;
+    /** `send_message`. Since 6.0. */
+    toolNameSendMessage: string;
 }
 
 /** The labels by their current names: {@link ChatLabels} without the deprecated ones. */
@@ -976,6 +994,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     activitySeparator: ' · ',
 
     sessionUntitled: 'Session',
+    sessionSuggested: 'Suggested',
+    sessionQueued: 'Waiting for its turn',
     sessionStarting: 'Starting…',
     sessionWorking: 'Working…',
     sessionUsingTool: 'Working · {tool}',
@@ -984,7 +1004,9 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     sessionDone: 'Done',
     sessionFailed: 'Failed',
     sessionStopped: 'Stopped',
+    sessionMessageSent: 'Message sent',
     sessionToolCalls: { one: '{name}', other: '{name} ×{count}' },
+    sessionStart: 'Start',
     sessionOpen: 'Open',
     sessionStop: 'Stop',
     sessionKeep: 'Keep in chats',
@@ -996,6 +1018,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     sessionHasQuestions: '{server} has questions for you.',
     sessionMessageFrom: 'Message from “{title}”',
     sessionMessageFromChat: 'Message from another chat',
+    sessionAnswerFrom: 'Answer from “{title}”',
+    sessionAnswerFromSession: 'Answer from a session',
     sessionBackTo: 'Back to “{title}”',
     sessionBackToChat: 'Back to the chat',
     sessionStartedFrom: 'From “{title}”',
@@ -1214,6 +1238,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     approvalOnServer: 'The assistant wants to run {tool} on the server.',
     approvalInAppWith: 'The assistant wants to run {tool} in this app with:',
     approvalOnServerWith: 'The assistant wants to run {tool} on the server with:',
+    approvalMessageTo: 'The assistant wants to send this message to “{title}”:',
+    approvalMessageToChat: 'The assistant wants to send this message to another chat:',
     errorGeneric: 'Something went wrong. Please try again.',
     creditsStopped: "The credits ran out, so this stopped here. What was done so far is kept, and you can continue it once they're renewed or raised.",
     creditsStoppedProvider: 'The account behind your organization ran out of credits, so this stopped here. What was done so far is kept, and you can continue it once it has some.',
@@ -1291,6 +1317,7 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     toolNameReadFile: 'Read file',
     toolNameSendUserFile: 'Show file',
     toolNameStartSession: 'Start session',
+    toolNameSendMessage: 'Send message',
 };
 
 /** A label's name. The deprecated 4.1 names ({@link DeprecatedLabelKey}) are not label names. */

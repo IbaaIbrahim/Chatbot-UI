@@ -201,7 +201,7 @@ export function approvalSteps(
         // The card's title is the tool's name, worked out when drawn.
         const describe: LocalizedText = ({ format, toolName }) => describeApprovalRequest(
             approval.tool_slug, approval.tool_input, approval.dispatch_mode, format.labels,
-            toolName(approval.tool_slug, rawName),
+            toolName(approval.tool_slug, rawName), approval.to_session,
         );
         return {
             id: approval.approval_uuid,
@@ -314,7 +314,7 @@ export function jobsToMessageProps(
     const messages: MessageProps[] = [];
 
     for (const job of jobs) {
-        // What another session wrote is drawn as that, never as the user's words.
+        // What another session sent is drawn as that, never as the user's words.
         const fromSessions = job.session_messages ?? [];
         fromSessions.forEach((message, index) => messages.push({
             id: `${job.uuid}-message-${index}`,

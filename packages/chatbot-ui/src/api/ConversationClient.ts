@@ -1,5 +1,5 @@
 import {
-    ChatSession,
+    ChatSessions,
     ConversationDetail,
     ConversationListFilters,
     ConversationListResponse,
@@ -134,9 +134,17 @@ export class ConversationClient {
     }
 
     /** What the sessions this conversation started are doing, one entry for each call that wrote to one. */
-    async getSessions(id: string): Promise<ChatSession[]> {
-        const data = await this._request<{ sessions: ChatSession[] }>(`/v1/user/conversations/${id}/sessions`);
-        return data.sessions;
+    async getSessions(id: string): Promise<ChatSessions> {
+        // A platform that starts no turn by itself says nothing of the last two.
+        const { sessions, turns = [], turn_expected = false } = await this._request<
+            Pick<ChatSessions, 'sessions'> & Partial<ChatSessions>
+        >(`/v1/user/conversations/${id}/sessions`);
+        return { sessions, turns, turn_expected };
+    }
+
+    /** Start the session an agent suggested in this step. Asked twice, it is one session. */
+    async startSuggestedSession(stepUuid: string): Promise<void> {
+        await this._request<unknown>(`/v1/user/session-suggestions/${stepUuid}/start`, { method: 'POST' });
     }
 
     /** Put a hidden session among the user's chats; resolves to its summary. */

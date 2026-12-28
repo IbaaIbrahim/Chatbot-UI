@@ -323,6 +323,7 @@ export const TOOL_NAME_LABELS: Readonly<Record<string, LabelKey>> = Object.freez
     get_step_details: 'toolNameGetStepDetails',
     send_user_file: 'toolNameSendUserFile',
     start_session: 'toolNameStartSession',
+    send_message: 'toolNameSendMessage',
     // The platform's meta-tools. A step of one renders as what it did —
     // "Loaded skill · …" — unless the host names the tool itself; see
     // common/metaTools.ts. These names are what the generic row falls back to.

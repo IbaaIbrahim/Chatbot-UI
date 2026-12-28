@@ -115,6 +115,9 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const icons = useIcons();
 
     const disabled = disabledProp ?? (isBusy || hasPendingQuestions);
+    // The next message can be written while a turn runs, and sent once it is over: the
+    // platform starts turns too, and one of those must not take the box from the user.
+    const canType = !(disabledProp ?? hasPendingQuestions);
     const placeholder = placeholderProp
         ?? (hasPendingQuestions ? labels.questionnairePlaceholder : labels.composerPlaceholder);
 
@@ -589,7 +592,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                             aria-activedescendant={pickerOpen && skillPicker.entries.length > 0
                                 ? skillOptionId(skillPicker.activeIndex)
                                 : undefined}
-                            disabled={disabled}
+                            disabled={!canType}
                             rows={1}
                         />
                     </div>
