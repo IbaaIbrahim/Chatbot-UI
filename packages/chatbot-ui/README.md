@@ -2449,7 +2449,9 @@ All colour, spacing, radius, shadow and motion values are design tokens
 `.cb-chat-launcher` and `.cb-root` so nothing leaks into the host. The `theme`
 prop sets `data-theme` on those roots; `'system'` sets nothing and follows the OS.
 Only the tokens change per theme, so a component styled from tokens works in
-both.
+both. No component rule asks for `data-theme`, which `'system'` leaves out: the
+few colours that are no token are written for both themes with `light-dark()`,
+which follows the `color-scheme` those roots set.
 
 ### Your brand: `--cb-brand-*`
 
@@ -2665,8 +2667,11 @@ And [projects](#projects-chats-that-belong-together), off until `config.projects
 be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
 drawn without drawing the rest again; a stream leaves out what belongs to another turn of the
 conversation; a file over the 10 MB the storage API takes is refused before it is sent, in the
-chat's language (*25 MB until 6.0*); and the header's "…" menu opens over the Artifacts and the
-Projects view (*under it until 6.0*).
+chat's language (*25 MB until 6.0*); the header's "…" menu opens over the Artifacts and the
+Projects view (*under it until 6.0*); and the light theme is readable throughout. With
+`theme="system"` on a light computer the open chat's title, the start screen's badges and its
+icons had the dark theme's colours, and in every light chat a code block, a refused file's
+message and the labels of a step's details were pale. A code block has one frame, not one a line.
 
 ## Migrating from 5.2 (5.3)
 

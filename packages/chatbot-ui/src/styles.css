@@ -91,6 +91,8 @@
   --cb-accent-tint-24: color-mix(in srgb, var(--cb-brand-primary, #6366f1) 24%, transparent) !important;
   --cb-accent-tint-30: color-mix(in srgb, var(--cb-brand-primary, #6366f1) 30%, transparent) !important;
   --cb-accent-tint-45: color-mix(in srgb, var(--cb-brand-primary, #6366f1) 45%, transparent) !important;
+  /* The open row of the sidebar: a chat, or a view in its place. */
+  --cb-accent-tint-chosen: var(--cb-accent-tint-24) !important;
   /* The accent where it must keep 3:1 against a light surface or a tint of
    * itself: an icon on its tile, a focus ring (2026-10-14). The accent here;
    * mixed toward the text in the light theme, where #6390f1 on its own 14%
@@ -286,6 +288,7 @@
 
   /* The accent darkened toward the text: 4.3:1 on its own tint, 5.1:1 on white. */
   --cb-accent-strong: color-mix(in srgb, var(--cb-accent-primary) 70%, var(--cb-text-primary)) !important;
+  --cb-accent-tint-chosen: var(--cb-accent-tint-12) !important;
 
   /* Dimming by opacity is much harsher on white than on near-black, so the
    * steps are pulled back rather than reused. */
@@ -334,6 +337,7 @@
     --cb-border-selected: rgba(17, 24, 39, 0.5) !important;
 
     --cb-accent-strong: color-mix(in srgb, var(--cb-accent-primary) 70%, var(--cb-text-primary)) !important;
+    --cb-accent-tint-chosen: var(--cb-accent-tint-12) !important;
 
     --cb-dim-strong: 0.95 !important;
     --cb-dim: 0.75 !important;

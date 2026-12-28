@@ -9,7 +9,9 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background-color: rgba(0, 0, 0, 0.4);
+    /* The first is for a browser without light-dark(). */
+    background-color: rgba(128, 128, 128, 0.7);
+    background-color: light-dark(rgba(0, 0, 0, 0.4), rgba(255, 255, 255, 0.6));
     animation: cb-blink 1.4s ease-in-out infinite;
 }
 
@@ -21,12 +23,5 @@
     50% {
         opacity: 1;
         transform: scale(1.1);
-    }
-}
-
-/* Dark mode support */
-@media (prefers-color-scheme: dark) {
-    .cb-blinking-circle {
-        background-color: rgba(255, 255, 255, 0.6);
     }
 }
