@@ -79,15 +79,12 @@ class Platform {
     private answered = new Set<string>();
 
     /** Append one entry, as the Orchestrator does, and hand it to whoever is reading. */
-    publish(type: string, payload: Record<string, unknown> = {}, jobUuid = JOB, terminates = true) {
+    publish(type: string, payload: Record<string, unknown> = {}, jobUuid = JOB) {
         // Redis never gives two entries one id; a millisecond apart is enough here.
         const last = this.entries[this.entries.length - 1]?.ms ?? 0;
         const entry: Entry = {
             ms: Math.max(Date.now(), last + 1),
-            fields: {
-                type, job_uuid: jobUuid, step_sequence: '1', payload_json: JSON.stringify(payload),
-                ...(terminates ? {} : { terminates_stream: 'false' }),
-            },
+            fields: { type, job_uuid: jobUuid, step_sequence: '1', payload_json: JSON.stringify(payload) },
         };
         this.entries.push(entry);
         for (const reader of [...this.readers]) reader.deliver(entry);
@@ -119,7 +116,7 @@ class Platform {
                         const id = `jobs:messages:${CONVERSATION}=${ms}-0|jobs:progress:${CONVERSATION}=${from}-0`;
                         controller.enqueue(encoder.encode(`id: ${id}\ndata: ${JSON.stringify(fields)}\n\n`));
                         // Any terminal entry closes the connection, whichever turn's it is.
-                        if (['end', 'error'].includes(String(fields.type)) && fields.terminates_stream !== 'false') {
+                        if (['end', 'error'].includes(String(fields.type))) {
                             this.readers.delete(reader);
                             controller.close();
                         }
@@ -264,14 +261,9 @@ describe('followStream — the turn, from its start to its end', () => {
         expect(sender.onComplete).toHaveBeenCalledTimes(1);
     });
 
-    it("reports the run's own failure, and a delegated child's end as no end", async () => {
+    it("reports the run's own failure", async () => {
         await sendFrom(newTab());
         const second = follow(newTab());
-        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'child' });
-        platform.publish('end', {}, 'child', false);
-        await pass(0);
-        expect(second.events.map(event => event.type)).toEqual(['sub_agent_started']);
-
         platform.publish('error', { error_message: 'The model refused.' });
         expect(await second.outcome).toBe('errored');
         expect(second.onError.mock.calls[0][0].message).toBe('The model refused.');
@@ -344,6 +336,27 @@ describe('followStream — what ends it when the stream does not', () => {
     });
 });
 
+describe('two turns of one conversation at once', () => {
+    it("leaves the other's words out of the one this tab sent, and its end too", async () => {
+        const events: StreamEvent[] = [];
+        const onComplete = vi.fn();
+        void newTab().sendMessage('hello', event => events.push(event), onComplete, vi.fn());
+        await pass(0);
+        platform.publish('token', { text: 'mine, ' });
+        // The platform started one with what a session answered.
+        platform.publish('token', { text: 'theirs, ' }, 'job-2');
+        platform.publish('end', {}, 'job-2');
+        await pass(2_000);
+        expect(onComplete).not.toHaveBeenCalled();
+
+        platform.publish('token', { text: 'and mine again' });
+        platform.publish('end');
+        await pass(0);
+        expect(events.filter(event => event.type === 'token').map(event => event.data.content).join('')).toBe('mine, and mine again');
+        expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('client tools with two tabs listening', () => {
     const tool = () => vi.fn(async () => ({ applied: true }));
 
@@ -392,20 +405,16 @@ describe('client tools with two tabs listening', () => {
         expect(inSecond).not.toHaveBeenCalled();
     });
 
-    it("leaves alone a call from a turn another tab sent, its sub-agents' included", async () => {
+    it('leaves alone a call from a turn another tab sent', async () => {
         const run = tool();
         await sendFrom(newTab({ apply_change: { run } }));
-        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'other-child' }, 'other-job');
         platform.publish('client_tool_call', clientCall('step-1', 'apply_change'), 'other-job');
-        platform.publish('client_tool_call', clientCall('step-2', 'apply_change'), 'other-child');
         await pass(100);
         expect(run).not.toHaveBeenCalled();
 
-        // Its own sub-agent's calls are its own.
-        platform.publish('sub_agent_started', { step_uuid: 's', child_job_uuid: 'child' });
-        platform.publish('client_tool_call', clientCall('step-3', 'apply_change'), 'child');
+        platform.publish('client_tool_call', clientCall('step-2', 'apply_change'));
         await pass(100);
-        expect(platform.answers.map(answer => answer.jobUuid)).toEqual(['child']);
+        expect(platform.answers.map(answer => answer.jobUuid)).toEqual([JOB]);
     });
 
     it('opens a preview by itself only in the tab that sent the turn', async () => {
@@ -796,22 +805,17 @@ describe('ChatbotProvider — opening a conversation whose turn another tab sent
             expect(state.answer.steps[1].toolStatus).toBe('failed');
         });
 
-        it("is a sub-agent's approval, decided from its card in the sub-agent's block", async () => {
+        it('is an approval, decided from its card', async () => {
             const pending = { approval_uuid: 'ap-1', tool_slug: 'analyze_file', tool_input: {}, dispatch_mode: 'kafka' };
-            const child = job('child', {
-                triggered_by_job_uuid: JOB,
-                pending_approvals: [pending],
-                steps: [waitingStep('call-2', 'analyze_file', NOW, { waiting_for: 'approval', waiting_ref: 'ap-1', dispatch_mode: 'kafka' })],
-            });
             platform.jobs = [job(JOB, {
-                steps: [{ ...llmStep('call-1', ''), step_type: 'run_sub_agent', status: 'running', child_job_uuid: 'child' }],
-                sub_agent_jobs: [child],
+                pending_approvals: [pending],
+                steps: [waitingStep('call-1', 'analyze_file', NOW, { waiting_for: 'approval', waiting_ref: 'ap-1', dispatch_mode: 'kafka' })],
             })];
             await openChat();
-            const cards = () => state.answer.steps[0].subSteps.map((row: any) => [row.type, row.confirmStatus]);
+            const cards = () => state.answer.steps.map((row: any) => [row.type, row.confirmStatus]);
             expect(cards()).toEqual([['confirm-request', 'pending']]);
             await during(() => actions.confirmApproval('ap-1'));
-            expect(platform.approvals).toMatchObject([{ jobUuid: 'child', body: { approval_uuid: 'ap-1', decision: 'approved' } }]);
+            expect(platform.approvals).toMatchObject([{ jobUuid: JOB, body: { approval_uuid: 'ap-1', decision: 'approved' } }]);
             expect(cards()).toEqual([['confirm-request', 'confirmed']]);
         });
     });

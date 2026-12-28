@@ -2,21 +2,22 @@ import React from 'react';
 import './Composer.css';
 import { AttachedFile } from '../../api/types';
 import { netFetch } from '../../common/localNetwork';
-import { formatLabel, type LabelKey } from '../../common/labels';
-import { describeLabelledError } from '../../common/i18n';
+import type { LabelKey } from '../../common/labels';
+import { toUpload, uploadProblemText, type UploadProblem } from '../../common/uploads';
 import { UsageIndicator } from '../UsageIndicator/UsageIndicator';
 import { CreditNotice } from '../CreditNotice/CreditNotice';
+import { ChatPicker } from '../ChatPicker/ChatPicker';
 import { ComposerMenu } from '../ComposerMenu/ComposerMenu';
 import { SkillPicker } from '../SkillPicker/SkillPicker';
 import { ComposerHighlights } from './ComposerHighlights';
+import { useChatPicker } from './useChatPicker';
 import { useSkillPicker } from './useSkillPicker';
 import { useStableId } from '../../common/useStableId';
 import { estimateDirection } from '../../common/direction';
-import type { TextEdit } from '../../common/skills';
+import type { TextEdit } from '../../common/typedToken';
 import {
     resolveStorageUploadUrl,
     parseUploadedFileResponse,
-    uploadableType,
     UPLOAD_ACCEPT,
 } from '../../common/attachmentUtils';
 import { useChatActions, useChatFormat, useChatRuntime, useChatState, useIcons } from '../../store/hooks';
@@ -50,8 +51,6 @@ export interface ComposerProps {
     className?: string;
 }
 
-const MAX_FILE_SIZE = 25 * 1024 * 1024;
-
 /**
  * The chip's icon. Not `AttachmentViewer`'s `getFileIcon`: importing that
  * module loads react-pdf, which needs `DOMMatrix`, and the composer's tests
@@ -66,15 +65,6 @@ const getFileIcon = (contentType?: string | null): string => {
     return '\u{1F4CE}';
 };
 const MAX_TEXTAREA_HEIGHT_PX = 180;
-
-/**
- * Why an upload did not happen: a label and its values — written when the
- * notice renders, so it follows the chat's language — or the storage API's
- * own reason, as it gave it.
- */
-type UploadError =
-    | { key: LabelKey; values?: Record<string, string | number> }
-    | { text: string };
 
 /**
  * The usage ring, subscribed on its own: the summary is rebuilt as the turn
@@ -107,7 +97,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const skillsStatus = useChatState(s => s.skillsStatus);
     const canSwitchMcpServers = useChatState(s => s.canSwitchMcpServers);
     const creditNoticeId = useStableId('cb-credit-notice');
-    const skillPickerId = useStableId('cb-skill-picker');
+    const pickerId = useStableId('cb-composer-picker');
     const actions = useChatActions();
     const { registerComposer } = useChatRuntime();
     const format = useChatFormat();
@@ -115,6 +105,9 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const icons = useIcons();
 
     const disabled = disabledProp ?? (isBusy || hasPendingQuestions);
+    // The next message can be written while a turn runs, and sent once it is over: the
+    // platform starts turns too, and one of those must not take the box from the user.
+    const canType = !(disabledProp ?? hasPendingQuestions);
     const placeholder = placeholderProp
         ?? (hasPendingQuestions ? labels.questionnairePlaceholder : labels.composerPlaceholder);
 
@@ -133,11 +126,11 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     attachedFilesRef.current = attachedFiles;
 
     const [uploadingCount, setUploadingCount] = useState(0);
-    const [uploadError, setUploadError] = useState<UploadError | null>(null);
+    const [uploadError, setUploadError] = useState<UploadProblem | null>(null);
     const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const highlightsRef = useRef<HTMLDivElement>(null);
-    const slashRef = useRef<HTMLSpanElement>(null);
+    const tokenRef = useRef<HTMLSpanElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragCounterRef = useRef(0);
 
@@ -272,29 +265,27 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         else setInput(text);
     }, [input, applyPendingCaret]);
 
+    // The `@` at the start of a word, its menu, and the chats the message names (since 6.0).
+    const chatPicker = useChatPicker({ text: input, enabled: composerConfig.mentions && canType, applyEdit });
     // The `/` typed anywhere in the text, its menu, and the skill the message
     // runs (since 5.1): the text itself says which, as `/name`.
-    const skillPicker = useSkillPicker({ text: input, enabled: canPickSkills && !disabled, applyEdit });
-    const pickerOpen = skillPicker.token !== null;
-    const skillOptionId = (index: number) => `${skillPickerId}-option-${index}`;
+    const skillPicker = useSkillPicker({
+        text: input, enabled: canPickSkills && canType, except: chatPicker.marks, applyEdit,
+    });
+    // The caret is at the end of one sign's token at most, so one menu is open at most.
+    const pickerToken = skillPicker.token ?? chatPicker.token;
+    const activeOption = skillPicker.token ? skillPicker.activeIndex : chatPicker.activeIndex;
+    const hasOptions = skillPicker.token ? skillPicker.entries.length > 0 : chatPicker.token !== null;
+    const optionId = (index: number) => `${pickerId}-option-${index}`;
     const openSkillPicker = () => skillPicker.openAt(textareaRef.current?.selectionEnd ?? input.length);
 
     const uploadFile = useCallback(async (picked: File): Promise<AttachedFile | null> => {
-        const type = uploadableType(picked);
-        if (!type) {
-            setUploadError({ key: 'unsupportedFileType', values: { type: picked.type || picked.name } });
+        const upload = toUpload(picked);
+        if ('problem' in upload) {
+            setUploadError(upload.problem);
             return null;
         }
-        // Sent under the type it was accepted as: a .docx the browser left
-        // untyped reaches the storage API as Word, not octet-stream.
-        const file = type === picked.type
-            ? picked
-            : new File([picked], picked.name, { type, lastModified: picked.lastModified });
-
-        if (file.size > MAX_FILE_SIZE) {
-            setUploadError({ key: 'fileTooLarge', values: { size: file.size, max: MAX_FILE_SIZE } });
-            return null;
-        }
+        const { file } = upload;
 
         if (!storageApiUrl) {
             setUploadError({ key: 'uploadNeedsStorageUrl' });
@@ -388,11 +379,13 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         if (!canSend) return;
         // As written: a chosen skill is the `/name` in the text, and goes
         // beside it as `invoked_skill`. A `/name` that names none is text.
-        const textToSend = input.trim();
+        // A chosen chat is the `@title` in the text, and goes as a link to it.
+        const textToSend = chatPicker.linked(input.trim());
         const skill = skillPicker.invokedSkill;
         const filesToSend = attachedFiles.length > 0 ? [...attachedFiles] : undefined;
         setInput('');
         skillPicker.reset();
+        chatPicker.reset();
         setAttachedFiles([]);
         setUploadError(null);
 
@@ -404,7 +397,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (skillPicker.onKey(e)) return;
+        if (skillPicker.onKey(e) || chatPicker.onKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
@@ -445,22 +438,10 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         }
     }, [composerConfig.attachments, handleFileSelect]);
 
-    /** The notice's text, in the language in force now. */
-    const uploadErrorText = (error: UploadError): string => {
-        if ('text' in error) return error.text;
-        if (error.key === 'fileTooLarge') {
-            return formatLabel(labels.fileTooLarge, {
-                size: format.fileSize(Number(error.values?.size ?? 0)),
-                max: format.fileSize(Number(error.values?.max ?? 0)),
-            });
-        }
-        return describeLabelledError({ labelKey: error.key, labelValues: error.values }, labels, format.locale)
-            ?? labels.uploadFailed;
-    };
-
     const showMic = composerConfig.mic && Boolean(composerConfig.onVoiceInput);
     const showFooter = composerConfig.disclaimer || composerConfig.usage;
     const hasNotices = hasFiles || isUploading || Boolean(uploadError);
+    const uploadErrorText = uploadError ? uploadProblemText(uploadError, format) : '';
     // Its own direction, from the words typed: an English question in a
     // right-to-left page starts at the left. With none yet it is the chat's —
     // the placeholder's too.
@@ -538,7 +519,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
 
                             {uploadError && (
                                 <div className="cb-upload-error">
-                                    <span className="cb-bidi" dir={estimateDirection(uploadErrorText(uploadError))}>{uploadErrorText(uploadError)}</span>
+                                    <span className="cb-bidi" dir={estimateDirection(uploadErrorText)}>{uploadErrorText}</span>
                                     <button
                                         type="button"
                                         className="cb-error-dismiss"
@@ -559,9 +540,9 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                         <ComposerHighlights
                             ref={highlightsRef}
                             text={input}
-                            mentions={skillPicker.marks}
-                            token={skillPicker.token}
-                            tokenRef={slashRef}
+                            marks={[...skillPicker.marks, ...chatPicker.marks]}
+                            token={pickerToken}
+                            tokenRef={tokenRef}
                             hint={labels.typeToFilter}
                             dir={direction}
                         />
@@ -573,23 +554,28 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                             onChange={(e) => {
                                 setInput(e.target.value);
                                 skillPicker.onType(e.target.value, e.target.selectionEnd);
+                                chatPicker.onType(e.target.value, e.target.selectionEnd);
                             }}
-                            onSelect={(e) => skillPicker.onCaret(e.currentTarget.selectionEnd)}
+                            onSelect={(e) => {
+                                skillPicker.onCaret(e.currentTarget.selectionEnd);
+                                chatPicker.onCaret(e.currentTarget.selectionEnd);
+                            }}
                             onScroll={alignHighlights}
                             onKeyDown={handleKeyDown}
                             // Leaving the box closes the picker; a press on one
                             // of its rows does not leave it.
-                            onBlur={skillPicker.close}
+                            onBlur={() => {
+                                skillPicker.close();
+                                chatPicker.close();
+                            }}
                             placeholder={placeholder}
                             aria-label={placeholder}
                             // The picker's list and its active row, while it is
                             // open: focus stays here, as in a combobox.
-                            aria-autocomplete={canPickSkills ? 'list' : undefined}
-                            aria-controls={pickerOpen ? skillPickerId : undefined}
-                            aria-activedescendant={pickerOpen && skillPicker.entries.length > 0
-                                ? skillOptionId(skillPicker.activeIndex)
-                                : undefined}
-                            disabled={disabled}
+                            aria-autocomplete={canPickSkills || composerConfig.mentions ? 'list' : undefined}
+                            aria-controls={pickerToken ? pickerId : undefined}
+                            aria-activedescendant={hasOptions ? optionId(activeOption) : undefined}
+                            disabled={!canType}
                             rows={1}
                         />
                     </div>
@@ -673,16 +659,27 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                 </div>
                 {skillPicker.token && (
                     <SkillPicker
-                        id={skillPickerId}
-                        anchorRef={slashRef}
+                        id={pickerId}
+                        anchorRef={tokenRef}
                         entries={skillPicker.entries}
                         activeIndex={skillPicker.activeIndex}
                         query={skillPicker.token.query}
                         status={skillsStatus}
                         hasSkills={skills.length > 0}
-                        optionId={skillOptionId}
+                        optionId={optionId}
                         onActivate={skillPicker.activate}
                         onHover={skillPicker.setActiveIndex}
+                    />
+                )}
+                {chatPicker.token && (
+                    <ChatPicker
+                        id={pickerId}
+                        anchorRef={tokenRef}
+                        chats={chatPicker.chats}
+                        activeIndex={chatPicker.activeIndex}
+                        optionId={optionId}
+                        onActivate={chatPicker.activate}
+                        onHover={chatPicker.setActiveIndex}
                     />
                 )}
             </div>

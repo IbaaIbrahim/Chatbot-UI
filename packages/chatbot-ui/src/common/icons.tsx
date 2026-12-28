@@ -64,11 +64,17 @@ export interface ChatIcons {
     openSettings: React.ReactNode;
     /** Trails an entry that opens a list beside it. Drawn pointing right; mirrored right to left. Since 5.1. */
     submenu: React.ReactNode;
+    /** Trails the row of a session, which opens it. Drawn pointing right; mirrored right to left. Since 6.0. */
+    openSession: React.ReactNode;
+    /** A chat, in the composer's `@` menu. Since 6.0. */
+    conversation: React.ReactNode;
     scrollDown: React.ReactNode;
     /** The header's "Conversation files" button. */
     files: React.ReactNode;
     /** The sidebar's "Artifacts" entry. */
     artifacts: React.ReactNode;
+    /** A project, wherever one is named, and the sidebar's "Projects" entry. Since 6.0. */
+    projects: React.ReactNode;
     download: React.ReactNode;
     /** "Expand", on a rich block and a table. */
     expand: React.ReactNode;
@@ -354,6 +360,16 @@ export const DEFAULT_ICONS: ChatIcons = {
             <path d="m9 18 6-6-6-6" />
         </svg>
     ),
+    openSession: (
+        <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
+            <path d="m9 18 6-6-6-6" />
+        </svg>
+    ),
+    conversation: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke} strokeWidth={1.8}>
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+    ),
     scrollDown: (
         <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
             <path d="M12 5v14M19 12l-7 7-7-7" />
@@ -371,6 +387,14 @@ export const DEFAULT_ICONS: ChatIcons = {
             <path d="m12 2 9 5-9 5-9-5 9-5z" />
             <path d="m3 12 9 5 9-5" />
             <path d="m3 17 9 5 9-5" />
+        </svg>
+    ),
+    // An archive box, not a folder: a folder is the conversation's files.
+    projects: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
+            <rect x="3" y="4" width="18" height="5" rx="1.5" />
+            <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" />
+            <path d="M10 13h4" />
         </svg>
     ),
     download: (

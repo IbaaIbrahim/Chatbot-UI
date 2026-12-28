@@ -2,8 +2,15 @@ import type { StreamChatClient } from '../api/StreamClient';
 import type { GatewayStreamClient } from '../api/GatewayStreamClient';
 import type {
     AttachedFile,
+    ChatSession,
     ConversationFile,
+    ConversationLink,
+    ConversationListResponse,
+    ConversationProject,
     ConversationSummary,
+    Project,
+    ProjectDraft,
+    ProjectListResponse,
     SaveFileOptions,
     SendMessageOptions,
     StandingEntry,
@@ -122,6 +129,22 @@ export interface ChatSnapshot {
     /** The open turn waits on a client tool this page can no longer answer. */
     staleClientCall: boolean;
 
+    // --- Sessions (since 6.0, platform ADR-026) ---
+    /** What the sessions the open conversation started are doing, one for each call: what its rows show. */
+    sessions: ChatSession[];
+    /** The open conversation is one another started; `null` for a chat of the user's own. */
+    openedSession: OpenedSession | null;
+
+    // --- Projects (since 6.0, platform ADR-026 §8) ---
+    /** The host turned projects on (`config.projects`), and the client can read them. */
+    canUseProjects: boolean;
+    /** The "Projects" view, which stands in the chat's place as "Artifacts" does; `null` while the chat shows. */
+    projectsView: ProjectsView | null;
+    /** The project the open chat is in, or a new one will start in; `null` for none. */
+    chatProject: ConversationProject | null;
+    /** The chat "Move to project" was chosen for, while its dialog is open. */
+    movingConversation: ConversationSummary | null;
+
     // --- Conversations ---
     activeConversationId: string | null;
     /** Recent conversations — the unstarred ones when starring is supported. */
@@ -165,6 +188,18 @@ export interface ChatSnapshot {
     mcpServersStatus: McpServersStatus;
     /** The adapter has `onManage`, so the list offers "Manage connections". */
     canManageMcpServers: boolean;
+}
+
+/** What the "Projects" view shows: a project's page, or without one the list of them. */
+export interface ProjectsView {
+    projectId: string | null;
+}
+
+/** The session on screen: which chat started it, and whether the chat list leaves it out. */
+export interface OpenedSession {
+    /** `null` when that chat is gone. */
+    startedBy: ConversationLink | null;
+    hidden: boolean;
 }
 
 /**
@@ -291,6 +326,27 @@ export interface ChatActions {
     rejectApproval: (approvalUuid: string) => void;
     submitQuestionnaire: (formattedAnswers: string) => void;
 
+    /**
+     * Starts the session an agent suggested in a step of the open conversation, and resolves
+     * once it is there; rejects when the server refuses, or it does not appear. Since 6.0.
+     */
+    startSession: (stepUuid: string) => Promise<void>;
+    /** Puts a hidden session among the user's chats; rejects when the server refuses. Since 6.0. */
+    keepSession: (conversationId: string) => Promise<void>;
+
+    /** Opens the "Projects" view on the list. Since 6.0. */
+    openProjects: () => void;
+    /** Opens the "Projects" view on one project's page. Since 6.0. */
+    openProject: (projectId: string) => void;
+    closeProjects: () => void;
+    /** A new chat, which starts in the project with its first message. Since 6.0. */
+    newProjectChat: (project: ConversationProject) => void;
+    /** Opens "Move to project" for a chat. Since 6.0. */
+    chooseProject: (conversation: ConversationSummary) => void;
+    closeChooseProject: () => void;
+    /** Puts a chat in a project, or with `null` in none; rejects when the server refuses. Since 6.0. */
+    moveConversation: (conversationId: string, projectId: string | null) => Promise<void>;
+
     newChat: () => void;
     selectConversation: (conversationId: string) => Promise<boolean>;
     /** Rejects when the server refuses; the row is removed only once it accepted. */
@@ -300,6 +356,11 @@ export interface ChatActions {
     renameConversation: (conversationId: string, title: string) => Promise<void>;
     /** An empty query ends the search. */
     searchConversations: (query: string) => void;
+    /**
+     * The latest conversations the open chat reaches (those of its project, or those in
+     * none) whose title holds `title`; the list on screen stays as it is. Since 6.0.
+     */
+    findConversations: (title: string) => Promise<ConversationSummary[]>;
     refreshConversations: () => Promise<void>;
     loadMoreConversations: () => Promise<void>;
     copyConversationId: () => void;
@@ -341,6 +402,10 @@ export interface ChatEventMap {
     'conversation.starred': { conversationId: string; starred: boolean };
     'conversation.renamed': { conversationId: string; title: string };
     'conversation.deleted': { conversationId: string };
+    /** A hidden session was put in the chat list. Since 6.0. */
+    'conversation.kept': { conversationId: string };
+    /** A conversation was put in a project, or with `null` in none. Since 6.0. */
+    'conversation.moved': { conversationId: string; projectId: string | null };
     /** A file was saved to, or an artifact deleted from, a conversation through the chat. */
     'chat.files.changed': FilesChangedPayload;
 }
@@ -389,6 +454,21 @@ export interface ChatServices {
      * Gateway's `status` and `reason` when it refuses. Since 4.4.
      */
     standingContext: StandingContextService;
+    /** The user's projects, through the client; each rejects as the Gateway refused it. Since 6.0. */
+    projects: ProjectsService;
+}
+
+/** Reads and writes the user's projects. A project's files are the storage client's. */
+export interface ProjectsService {
+    /** The last one something happened in first. */
+    list: (offset: number, limit: number) => Promise<ProjectListResponse>;
+    get: (uuid: string) => Promise<Project>;
+    /** A project's chats, the latest first. */
+    chats: (uuid: string, offset: number, limit: number) => Promise<ConversationListResponse>;
+    create: (draft: ProjectDraft) => Promise<Project>;
+    update: (uuid: string, changes: Partial<ProjectDraft>) => Promise<Project>;
+    /** Its chats stay, in no project. */
+    remove: (uuid: string) => Promise<void>;
 }
 
 /** Reads and writes "Memory & instructions": the user's own entries, and their organisation's to read. */

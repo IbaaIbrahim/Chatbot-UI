@@ -27,17 +27,63 @@ export interface ConversationSummary {
      * not to offer it.
      */
     starred_at?: string | null;
+    /** The chat a session was started from (since 6.0); `null` for a chat the user opened. */
+    started_by?: ConversationLink | null;
+    /** The project it is in (since 6.0); `null` for one in none. */
+    project?: ConversationProject | null;
 }
 
-/** Narrows `GET /v1/user/conversations`. Both are optional and combine. */
+/** The project a conversation is in, to name and to open. Since 6.0. */
+export interface ConversationProject {
+    uuid: string;
+    title: string;
+}
+
+/** Another conversation, to name and to open. `title` is `null` while it has none. */
+export interface ConversationLink {
+    uuid: string;
+    title: string | null;
+}
+
+/** Narrows `GET /v1/user/conversations`. All are optional and combine. */
 export interface ConversationListFilters {
-    /**
-     * Case-insensitive match on the title or on anything the user wrote in the
-     * conversation (never on a prompt one agent wrote for another).
-     */
+    /** Case-insensitive match on the title, on anything the user wrote in the conversation, or on an answer. */
     query?: string;
+    /** Case-insensitive match on the title alone. Since 6.0. */
+    title?: string;
     /** `true` for starred only, `false` for unstarred only. */
     starred?: boolean;
+    /** Those of this project, by its uuid, or with `null` those in none. Since 6.0. */
+    project?: string | null;
+}
+
+// --- Projects (since 6.0, platform ADR-026 §8) ---
+
+/** A project as a list shows it. */
+export interface ProjectSummary extends ConversationProject {
+    /** For the user alone: the agent is not told it. */
+    description: string | null;
+    created_at: string;
+    /** The last thing that happened in it: a change, or a turn of one of its chats. */
+    updated_at: string;
+}
+
+/** One project. Its files are `StorageClient.listProjectFiles`'. */
+export interface Project extends ProjectSummary {
+    /** Told to every run in the project. */
+    instructions: string | null;
+}
+
+/** What a user writes of a project. Of a change, what is left out stays as it is. */
+export interface ProjectDraft {
+    title: string;
+    description?: string | null;
+    instructions?: string | null;
+}
+
+export interface ProjectListResponse {
+    items: ProjectSummary[];
+    pagination: Pagination;
 }
 
 /** One live allowance grant: from the user's plan, or from a top-up. */
@@ -154,8 +200,10 @@ export type ConversationFileSource = 'upload' | 'generated' | 'artifact';
  */
 export interface ConversationFile {
     attachment_uuid: string;
-    /** The turn it belongs to; with `attachment_uuid`, what downloads it. */
-    job_uuid: string;
+    /** The turn it belongs to; with `attachment_uuid`, what downloads it. `null` for a project's file (6.0). */
+    job_uuid: string | null;
+    /** The project it belongs to, of a project's file alone. Since 6.0. */
+    project_uuid: string | null;
     conversation_uuid: string | null;
     /** Only in the artifacts listing, which spans conversations. */
     conversation_title: string | null;
@@ -207,14 +255,11 @@ export type ArtifactStatus = 'all' | 'saved' | 'unsaved';
  */
 export interface BlockRecord {
     uuid: string;
-    /** The job that drew it: a sub-agent's own job for a sub-agent's block. */
-    job_uuid: string;
     /**
-     * The turn's job — the top of the sub-agent tree, `job_uuid` for a
-     * top-level job. What a block is saved against, and with `block_key` what
-     * tells two blocks apart (the same block drawn twice in a turn is one).
+     * The turn that drew it. What a block is saved against, and with `block_key`
+     * what tells two blocks apart (the same block drawn twice in a turn is one).
      */
-    turn_job_uuid: string;
+    job_uuid: string;
     conversation_uuid: string | null;
     conversation_title: string | null;
     /** The fence's language (`chart`). */
@@ -228,7 +273,7 @@ export interface BlockRecord {
     /** Its order among the job's blocks. */
     position: number;
     created_at: string;
-    /** An artifact with its key hangs off a job of its turn. */
+    /** An artifact with its key hangs off its turn. */
     saved: boolean;
     /** Those artifacts, oldest first. */
     artifact_uuids: string[];
@@ -371,8 +416,8 @@ export interface ConversationStep {
     tool_output: any;
     /**
      * How this tool call is executed: ``kafka``/``inline`` run in a worker,
-     * ``client`` runs in this browser, ``sub_agent`` starts another agent,
-     * ``harness`` is a central-mode meta-tool (``search_tools`` and the rest).
+     * ``client`` runs in this browser, ``session`` works through another session
+     * (a card), ``harness`` is a meta-tool (``tool_search`` and the rest).
      *
      * Worth reading only in combination with ``status``: a ``client`` step still
      * ``running`` is a call *this page* has not answered, which is a different
@@ -386,7 +431,7 @@ export interface ConversationStep {
     dispatch_mode?: string | null;
     /**
      * What a ``waiting`` step waits for: ``approval``, ``sign_in``,
-     * ``client_tool``, ``input_required``, ``server_task`` or
+     * ``client_tool``, ``input_required``, ``server_task``, ``session`` or
      * ``operator_action``. Kept once the call settles, so only ``status`` says
      * that it still waits. Absent from a platform older than 2026-12-10.
      */
@@ -398,18 +443,57 @@ export interface ConversationStep {
     credits_charged: number;
     started_at: string;
     completed_at: string | null;
-    /**
-     * Set only on a ``run_sub_agent`` step: the job this step delegated to.
-     * Names which entry of the job's ``sub_agent_jobs`` renders here, so the
-     * child's block lands at the right point in the transcript rather than
-     * after everything else.
-     */
-    child_job_uuid?: string | null;
 }
 
 export interface ConversationAgent {
     uuid: string;
     name: string;
+}
+
+/** What another session sent this one, which a turn took (since 6.0). */
+export interface SessionMessage {
+    /** A `message` it wrote, or the `answer` of a session this chat had not waited for. */
+    kind: 'message' | 'answer';
+    /**
+     * The conversation that sent it, named as it was called then; `null` when none did.
+     * A session that never came to be has no `uuid`.
+     */
+    sender: { uuid: string | null; title: string | null } | null;
+    /** How the turn an answer comes from ended; `text` says why when it is not `completed`. */
+    status?: string | null;
+    text: string;
+    files: Array<{ file_id: string; filename: string; content_type?: string | null }>;
+}
+
+/**
+ * What a session is doing for one call of the chat (since 6.0): the row drawn for that
+ * call. From `GET /v1/user/conversations/{id}/sessions`.
+ */
+export interface ChatSession {
+    /** The call: a step of this conversation. */
+    step_uuid: string;
+    /** The session, a conversation to open. */
+    session_id: string;
+    title: string | null;
+    /** The turn that answers the call. */
+    job_uuid: string;
+    /** A job's, or `queued` while the session is busy with another turn. */
+    status: string;
+    /** When that turn began; `null` until it has. */
+    started_at: string | null;
+    /** It waits for the user, or a session under it does. */
+    waiting: boolean;
+    /** What it, and the sessions under it, spent. */
+    credits_charged: number;
+}
+
+/** What the platform says of a conversation's sessions, and of its own turns (since 6.0). */
+export interface ChatSessions {
+    sessions: ChatSession[];
+    /** The conversation's newest turns, oldest first, by which a page sees one it did not send. */
+    turns: string[];
+    /** The platform will start another: a session's answer is still to come, or waits to open it. */
+    turn_expected: boolean;
 }
 
 /**
@@ -429,6 +513,8 @@ export interface PendingApproval {
     tool_input: any;
     /** Where the call would run — ``kafka``/``inline`` on the server, ``client`` here. */
     dispatch_mode: string;
+    /** The conversation a held message is for: the call names it only by its id (since 6.0). */
+    to_session?: { session_id: string; title: string | null } | null;
 }
 
 /**
@@ -454,11 +540,11 @@ export interface ContextFigures {
     max_output_tokens: number | null;
 }
 
-/** The sub-agent tree's spend against the policy's ceiling; null for a plain run. */
+/** What one message has spent in every session it reached, against the policy's ceiling; null for a plain run. */
 export interface TreeFigures {
     credits_spent: number;
     max_tree_credits: number | null;
-    /** Set client-side when ``tree_ceiling_reached`` arrives: no more sub-agents this turn. */
+    /** Set client-side when ``tree_ceiling_reached`` arrives: no more sessions this turn. */
     ceiling_reached?: boolean;
 }
 
@@ -475,19 +561,6 @@ export interface StepCost {
     charge_outcome: string | null;
 }
 
-/**
- * One run's meter inside a turn — a sub-agent's, keyed by its job uuid on the
- * turn's message — with the agent's name when it is known. Replaced whole on
- * every event from that run (snapshots, never deltas); a turn's cost is the
- * root run plus every one of these.
- */
-export interface RunUsage {
-    agentName?: string | null;
-    figures: UsageFigures;
-    /** That run's own last prompt against its model's window; a sub-agent's context ends with it. */
-    context?: ContextFigures | null;
-}
-
 export interface UsagePayload {
     step: StepCost;
     run: UsageFigures;
@@ -497,7 +570,10 @@ export interface UsagePayload {
 
 export interface ConversationJob {
     uuid: string;
+    /** What the user wrote. Empty in a turn another session started, which `session_messages` opens. */
     user_prompt: string;
+    /** The messages of other sessions this turn answers (since 6.0). */
+    session_messages?: SessionMessage[];
     status: string;
     /** Why a failed or expired job ended, as a code. From a platform of 2026-12-26 or later. */
     error_code?: string | null;
@@ -517,21 +593,6 @@ export interface ConversationJob {
     steps: ConversationStep[];
     /** Which agent produced this turn. Null for an agentless job. */
     agent?: ConversationAgent | null;
-    /** The job whose agent started this one; null for a user turn. */
-    triggered_by_job_uuid?: string | null;
-    /**
-     * True when this job took the conversation over rather than returning a
-     * result — which is why it appears at top level despite having a parent.
-     */
-    handoff?: boolean;
-    /** The parent step this job's output belongs to. Delegated children only. */
-    parent_step_uuid?: string | null;
-    /**
-     * Delegated sub-agents, nested under the step that started them. The
-     * server does the nesting; a client that ignores this field simply never
-     * shows what the sub-agents did, rather than showing them as user turns.
-     */
-    sub_agent_jobs?: ConversationJob[];
     /**
      * Decisions this run is still waiting on. Empty or absent for every job
      * that has reached a terminal state, and for every run holding nothing.
@@ -544,6 +605,12 @@ export interface ConversationDetail {
     title: string;
     created_at: string;
     updated_at: string;
+    /** A session the chat list leaves out (since 6.0). */
+    hidden?: boolean;
+    /** The chat a session was started from; `null` for a chat the user opened (since 6.0). */
+    started_by?: ConversationLink | null;
+    /** The project it is in; `null` for one in none (since 6.0). */
+    project?: ConversationProject | null;
     jobs: ConversationJob[];
 }
 

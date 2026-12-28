@@ -35,11 +35,10 @@ export function parseToolOutput(output: any): any {
  * times in one run. Drawn as completed, each looked like a result, and its
  * action (open, preview, import) acted on an error body. So a completed call
  * whose parsed output is an object with a set top-level `error` is shown as
- * failed and offers no action. The platform names the same calls failures when it
- * tells a parent agent which step holds a sub-agent's result.
+ * failed and offers no action.
  *
- * A `waiting` call has not ended: it waits on the user, on the application or on
- * a server's task, and is shown as running.
+ * A `waiting` call has not ended: it waits on the user, on the application, on a
+ * session or on a server's task, and is shown as running.
  */
 export function settledToolStatus(
     status: string | undefined | null,

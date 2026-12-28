@@ -1,0 +1,10 @@
+/* The composer's `@` menu (6.0): its rows, in the panel of ../PickerPanel. */
+
+/* As wide as its words, so one of the other direction stays beside its icon. */
+.cb-chat-option-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

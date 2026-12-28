@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { jobsToMessageProps } from './useConversations';
-import { setConfirmStatus } from './subAgentSteps';
+import { setConfirmStatus } from './messageSteps';
 import { findPendingClientToolCalls } from '../common/pendingCalls';
 import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 import type { ConversationJob, ConversationStep, PendingApproval } from '../api/types';
@@ -57,13 +57,34 @@ describe('jobsToMessageProps — a waiting call', () => {
         expect(drawn(job([waiting], { status: 'cancelled' }))[0].toolStatus).toBe('failed');
     });
 
-    it('is in progress inside a sub-agent too, whose own step is running', () => {
-        const waiting = step({ status: 'waiting', waiting_for: 'server_task' });
-        const child = job([waiting], { uuid: 'child', triggered_by_job_uuid: 'job-1' });
-        const anchor = step({ step_type: 'run_sub_agent', status: 'running', child_job_uuid: 'child' });
-        const [block] = drawn(job([anchor], { sub_agent_jobs: [child] }));
-        expect(block.toolStatus).toBe('running');
-        expect(summary(block.subSteps!)).toEqual([['tool-call', waiting.uuid, 'running']]);
+    it('is the row of a session while it waits for one, and stays its row', () => {
+        const asked = step({
+            status: 'waiting', waiting_for: 'session', tool_slug: 'start_session', dispatch_mode: 'session',
+            tool_input: { title: 'Supplier research' },
+        });
+        const answer = { session_id: 's-1', title: 'Supplier research', status: 'completed', answer: 'Three.', files: [] };
+        expect(drawn(job([asked]))).toMatchObject([{ type: 'session', toolStatus: 'running', toolArgs: { title: 'Supplier research' } }]);
+        expect(drawn(job([{ ...asked, status: 'completed', tool_output: answer }])))
+            .toMatchObject([{ type: 'session', toolStatus: 'completed', toolResult: answer }]);
+    });
+});
+
+describe('jobsToMessageProps — a turn another session started', () => {
+    const message = {
+        kind: 'message' as const, sender: { uuid: 'chat-1', title: 'Quarterly report' }, text: 'Compare the prices.', files: [],
+    };
+
+    it("opens with that chat's message, and with no words of the user", () => {
+        const [first, answer] = jobsToMessageProps([job([step()], { user_prompt: '', session_messages: [message] })]);
+        expect(first).toMatchObject({ role: 'system', content: 'Compare the prices.', sessionMessage: message, jobUuid: 'job-1' });
+        expect(answer.role).toBe('assistant');
+    });
+
+    it("keeps the user's own words beside it, when they wrote some", () => {
+        const messages = jobsToMessageProps([job([], { session_messages: [message] })]);
+        expect(messages.map(({ role, content }) => [role, content])).toEqual([
+            ['system', 'Compare the prices.'], ['user', 'Look at the file'],
+        ]);
     });
 });
 
@@ -97,16 +118,9 @@ describe('jobsToMessageProps — a held approval', () => {
         expect(steps.map(row => row.type)).toEqual(['tool-call', 'confirm-request']);
     });
 
-    it("is a card in the sub-agent's block when the sub-agent holds it, and settles there", () => {
-        const child = job([held('ap-1')], {
-            uuid: 'child', triggered_by_job_uuid: 'job-1', pending_approvals: [approval('ap-1')],
-        });
-        const anchor = step({ step_type: 'run_sub_agent', status: 'running', child_job_uuid: 'child' });
-        const steps = drawn(job([anchor], { sub_agent_jobs: [child] }));
-        expect(summary(steps[0].subSteps!)).toEqual([['confirm-request', 'ap-1', 'pending']]);
-
-        const confirmed = setConfirmStatus(steps, 'ap-1', 'confirmed');
-        expect(summary(confirmed[0].subSteps!)).toEqual([['confirm-request', 'ap-1', 'confirmed']]);
+    it('settles in its card', () => {
+        const steps = drawn(job([held('ap-1')], { pending_approvals: [approval('ap-1')] }));
+        expect(summary(setConfirmStatus(steps, 'ap-1', 'confirmed'))).toEqual([['confirm-request', 'ap-1', 'confirmed']]);
         expect(setConfirmStatus(steps, 'other', 'confirmed')).toBe(steps);
     });
 });
@@ -116,13 +130,12 @@ describe('findPendingClientToolCalls — a waiting call', () => {
         status: 'waiting', waiting_for: 'client_tool', dispatch_mode: 'client', tool_slug: 'ask_user_questions', ...overrides,
     });
 
-    it("is the application's to answer, a sub-agent's under its own job", () => {
+    it("is the application's to answer, under its own job", () => {
         const own = waiting({ tool_slug: 'apply_change' });
-        const childs = waiting();
-        const jobs = [job([own], { sub_agent_jobs: [job([childs], { uuid: 'child' })] })];
-        expect(findPendingClientToolCalls(jobs)).toEqual([
+        const other = waiting();
+        expect(findPendingClientToolCalls([job([own]), job([other], { uuid: 'job-2' })])).toEqual([
             { jobUuid: 'job-1', stepUuid: own.uuid, toolSlug: 'apply_change', toolInput: {} },
-            { jobUuid: 'child', stepUuid: childs.uuid, toolSlug: 'ask_user_questions', toolInput: {} },
+            { jobUuid: 'job-2', stepUuid: other.uuid, toolSlug: 'ask_user_questions', toolInput: {} },
         ]);
     });
 
@@ -130,14 +143,14 @@ describe('findPendingClientToolCalls — a waiting call', () => {
         expect(findPendingClientToolCalls([job([
             waiting({ waiting_for: 'approval', waiting_ref: 'ap-1' }),
             step({ status: 'waiting', waiting_for: 'server_task', dispatch_mode: 'mcp' }),
+            step({ status: 'waiting', waiting_for: 'session', dispatch_mode: 'session' }),
         ])])).toEqual([]);
     });
 
-    it('is nobody\'s once the turn is over, a sub-agent\'s included', () => {
-        const child = job([waiting()], { uuid: 'child' });
+    it('is nobody\'s once the turn is over', () => {
         expect(findPendingClientToolCalls([
             job([waiting()], { status: 'cancelled' }),
-            job([], { status: 'expired', sub_agent_jobs: [child] }),
+            job([waiting()], { status: 'expired' }),
         ])).toEqual([]);
     });
 });

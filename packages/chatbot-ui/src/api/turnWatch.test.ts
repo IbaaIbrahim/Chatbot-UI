@@ -12,7 +12,7 @@ let readTurn: ReturnType<typeof vi.fn<() => Promise<TurnState | null>>>;
 let onVerdict: ReturnType<typeof vi.fn<(verdict: string) => void>>;
 
 const running = (overrides: Partial<TurnState> = {}): TurnState =>
-    ({ isOver: false, awaitsDecision: false, lastActivityAt: START, ...overrides });
+    ({ isOver: false, waitsWithoutDeadline: false, lastActivityAt: START, ...overrides });
 
 const watchTurn = () => new TurnWatch({
     lastActivityAt: START, readTurn, isAskingUser: () => isAskingUser, onVerdict,
@@ -79,7 +79,7 @@ describe('TurnWatch', () => {
     });
 
     it('waits on the user for as long as they take, on an approval or on a question shown here', async () => {
-        state = running({ awaitsDecision: true });
+        state = running({ waitsWithoutDeadline: true });
         watchTurn();
         await pass(TURN_SILENCE_LIMIT_MS * 3);
         expect(onVerdict).not.toHaveBeenCalled();

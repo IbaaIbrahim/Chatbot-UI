@@ -184,9 +184,10 @@ export interface ChatLabels extends DeprecatedLabels {
 
     // Messages
     /**
-     * Who a live reply is from. A reloaded turn shows the name of the agent
-     * that ran it, from the conversation's history; no stream event names the
-     * agent, so the turn in progress shows this instead.
+     * Who a reply is from, as screen readers say it; nothing on the page shows it
+     * (since 6.0). A reloaded turn has the name of the agent that ran it, from the
+     * conversation's history; no stream event names the agent, so the turn in
+     * progress has this instead.
      */
     assistantName: string;
     copy: string;
@@ -249,7 +250,7 @@ export interface ChatLabels extends DeprecatedLabels {
     /** `{first}`, `{last}`: the pages read. Beside the row's text. Since 5.2. */
     metaFilePages: string;
 
-    // The activity section: consecutive thinking, tool calls and sub-agent runs
+    // The activity section: consecutive thinking and tool calls
     // drawn as one collapsible row (`common/activity.ts`). Its finished header
     // joins these phrases with `activitySeparator`, the first letter capitalised,
     // so they are written lower-case: "Thought 4 times · ran List Inspections".
@@ -271,16 +272,101 @@ export interface ChatLabels extends DeprecatedLabels {
     activityRanToolTimes: PluralLabel;
     /** `{count}` calls to several tools. Was `activityRanOther`. */
     activityRanTools: PluralLabel;
-    /** One sub-agent: `{name}` — also a finished one in the live header. Was `activityAgentOne`. */
-    activityUsedAgent: string;
-    /** `{count}` sub-agent runs (two or more). Was `activityAgentOther`. */
-    activityUsedAgents: PluralLabel;
-    /** A sub-agent still running, in the live header: `{name}`. */
-    activityAgentWorking: string;
     /** `{count}` failed steps, last. */
     activityFailed: PluralLabel;
     /** Between the phrases of a finished header. */
     activitySeparator: string;
+
+    // Sessions: a call that works through another chat, drawn as a row that opens it, and
+    // that chat when it is opened. Since 6.0.
+    /** The row of a session nobody named. */
+    sessionUntitled: string;
+    // What the session is doing.
+    /** The agent suggests it; it starts when the user says so. Also above the suggestion. */
+    sessionSuggested: string;
+    /** It is busy with another turn, and this call's message waits for it. */
+    sessionQueued: string;
+    sessionStarting: string;
+    sessionWorking: string;
+    /** It waits for the user. */
+    sessionWaiting: string;
+    sessionDone: string;
+    sessionFailed: string;
+    /** The user stopped it. */
+    sessionStopped: string;
+    /** Its message went out, before the first news of what it does with it. */
+    sessionMessageSent: string;
+    // What the user can do with a suggested one.
+    /** Starts it. */
+    sessionStart: string;
+    /** Has the work done in this chat instead. */
+    sessionDoHere: string;
+    /** What that sends, as the user's own message: the suggestion's `{title}`. */
+    sessionDoHereMessage: string;
+    /** It did not start. */
+    sessionActionFailed: string;
+    /** On an opened session: puts a hidden one in the chat list. */
+    sessionKeep: string;
+    /** Above what another chat wrote, in the session it wrote to: `{title}`. */
+    sessionMessageFrom: string;
+    /** The same, from a chat without a title. */
+    sessionMessageFromChat: string;
+    /** The line that says that a session this chat had not waited for answered: `{title}`. */
+    sessionAnswerFrom: string;
+    /** The same, from a session without a title. */
+    sessionAnswerFromSession: string;
+    /** On an opened session, the way back to the chat that started it: `{title}`. */
+    sessionBackTo: string;
+    /** The same, to a chat without a title. */
+    sessionBackToChat: string;
+    /** In the chat list, under a session: the chat that started it, `{title}`. */
+    sessionStartedFrom: string;
+
+    // Projects (since 6.0): chats grouped with the instructions and files they share.
+    /** The sidebar's entry, and the title of the view it opens. */
+    projects: string;
+    projectsEmpty: string;
+    projectsLoadFailed: string;
+    searchProjects: string;
+    noProjectResults: string;
+    newProject: string;
+    /** What a project's name does, wherever it is one to press. */
+    openProject: string;
+    /** On a project's page, the way back to the list. */
+    backToProjects: string;
+    projectName: string;
+    projectDescription: string;
+    createProject: string;
+    editProject: string;
+    projectSaveFailed: string;
+    deleteProject: string;
+    /** The same button after one click, asking for the second. */
+    confirmDeleteProject: string;
+    projectDeleteFailed: string;
+    projectLoadFailed: string;
+    /** A project deleted meanwhile, or somebody else's. */
+    projectGone: string;
+    projectChats: string;
+    projectNoChats: string;
+    projectChatsLoadFailed: string;
+    projectInstructions: string;
+    projectInstructionsHint: string;
+    projectAddInstructions: string;
+    projectFiles: string;
+    projectFilesHint: string;
+    projectAddFiles: string;
+    projectFilesLoadFailed: string;
+    /** `{limit}` files are the most a project holds. */
+    projectFilesFull: string;
+    projectRemoveFile: string;
+    /** The same button after one click, asking for the second. */
+    confirmProjectRemoveFile: string;
+    projectRemoveFileFailed: string;
+    /** In a chat's menu, and the title of the dialog it opens. */
+    moveToProject: string;
+    /** In that dialog: takes the chat out of its project. */
+    noProject: string;
+    moveToProjectFailed: string;
 
     // Rich blocks: fences a host draws (`config.markdown.blockRenderers`).
     // `{label}` is the renderer's word for the block ("chart", "table").
@@ -435,20 +521,18 @@ export interface ChatLabels extends DeprecatedLabels {
     usageSummary: string;
     usageContextWindow: string;
     usageLimitUnknown: string;
-    usageLastPromptNote: string;
-    usageSubAgentContext: string;
-    usageLargestPrompt: string;
-    usageOwnContextNote: string;
     usageNearLimit: string;
     usageThisTurn: string;
+    /** The part of the turn's credits this chat spent itself, when sessions spent some too. */
     usageThisAgent: string;
-    /** `{count}` sub-agents. */
-    usageSubAgents: PluralLabel;
+    /** The part its `{count}` sessions spent. Since 6.0. */
+    usageSessions: PluralLabel;
     usageWholeConversation: string;
     usageFreeCalls: string;
     usageWaived: string;
-    usageSubAgentTree: string;
-    usageTreeLimitReached: string;
+    /** What one message may spend, its sessions included. Since 6.0. */
+    usageTurnLimit: string;
+    usageTurnLimitReached: string;
     usageTokens: string;
     /**
      * Counts: `{count} credit` / `{count} credits`. Plural labels since 4.2;
@@ -583,8 +667,6 @@ export interface ChatLabels extends DeprecatedLabels {
     // Names for what has none.
     /** Fills `{name}` in the greeting when the provider has no `userName`. */
     defaultUserName: string;
-    /** A sub-agent the platform did not name. */
-    subAgentName: string;
     /** A tool call with neither a name nor a slug. */
     toolName: string;
     /** An attachment without a file name: the viewer's title and an image's text alternative. */
@@ -603,8 +685,6 @@ export interface ChatLabels extends DeprecatedLabels {
     // Messages and the viewer.
     /** Editing a sent message: the button that sends it again. */
     editSend: string;
-    /** A sub-agent's block when its run failed: `{name}`. */
-    subAgentFailed: string;
     /** The attachment viewer's close button, as its tooltip says it. */
     closeWithShortcut: string;
     previousPage: string;
@@ -639,6 +719,10 @@ export interface ChatLabels extends DeprecatedLabels {
     /** The same with its arguments, which follow on the next lines: `{tool}`. */
     approvalInAppWith: string;
     approvalOnServerWith: string;
+    /** Above a message it wants to send to another chat of the user, `{title}`. Since 6.0. */
+    approvalMessageTo: string;
+    /** The same, to a chat without a title. Since 6.0. */
+    approvalMessageToChat: string;
     /** A turn that failed with no reason given. */
     errorGeneric: string;
     /** A turn stopped because the user's or the organization's credits ran out. Since 5.2. */
@@ -783,6 +867,14 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameLoadSkill: string;
     /** `read_file`. Since 5.2. */
     toolNameReadFile: string;
+    /** `send_user_file`. Since 5.3. */
+    toolNameSendUserFile: string;
+    /** `start_session`. Since 6.0. */
+    toolNameStartSession: string;
+    /** `send_message`. Since 6.0. */
+    toolNameSendMessage: string;
+    toolNameSearchSessionTranscripts: string;
+    toolNameReadSession: string;
 }
 
 /** The labels by their current names: {@link ChatLabels} without the deprecated ones. */
@@ -935,11 +1027,67 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     activityRanTool: 'ran {name}',
     activityRanToolTimes: { other: 'ran {name} {count} times' },
     activityRanTools: { other: 'ran {count} tools' },
-    activityUsedAgent: 'used {name}',
-    activityUsedAgents: { other: 'used {count} agents' },
-    activityAgentWorking: '{name} is working…',
     activityFailed: { other: '{count} failed' },
     activitySeparator: ' · ',
+
+    sessionUntitled: 'Session',
+    sessionSuggested: 'Suggested task',
+    sessionQueued: 'Waiting for its turn',
+    sessionStarting: 'Starting…',
+    sessionWorking: 'Working…',
+    sessionWaiting: 'Waiting for you',
+    sessionDone: 'Done',
+    sessionFailed: 'Failed',
+    sessionStopped: 'Stopped',
+    sessionMessageSent: 'Message sent',
+    sessionStart: 'Start session',
+    sessionDoHere: 'Do it here',
+    sessionDoHereMessage: 'Do it here: {title}',
+    sessionActionFailed: "That didn't work. Please try again.",
+    sessionKeep: 'Keep in chats',
+    sessionMessageFrom: 'Message from “{title}”',
+    sessionMessageFromChat: 'Message from another chat',
+    sessionAnswerFrom: 'Answer from “{title}”',
+    sessionAnswerFromSession: 'Answer from a session',
+    sessionBackTo: 'Back to “{title}”',
+    sessionBackToChat: 'Back to the chat',
+    sessionStartedFrom: 'From “{title}”',
+
+    projects: 'Projects',
+    projectsEmpty: 'A project keeps chats that belong together, with instructions and files they share.',
+    projectsLoadFailed: "Couldn't load your projects.",
+    searchProjects: 'Search projects',
+    noProjectResults: 'No projects match your search.',
+    newProject: 'New project',
+    openProject: 'Open project',
+    backToProjects: 'All projects',
+    projectName: 'Name',
+    projectDescription: 'Description',
+    createProject: 'Create project',
+    editProject: 'Edit name and description',
+    projectSaveFailed: "Couldn't save the project.",
+    deleteProject: 'Delete project',
+    confirmDeleteProject: 'Its chats stay. Click again to delete',
+    projectDeleteFailed: "Couldn't delete the project.",
+    projectLoadFailed: "Couldn't load the project.",
+    projectGone: 'This project no longer exists.',
+    projectChats: 'Chats',
+    projectNoChats: 'No chats yet.',
+    projectChatsLoadFailed: "Couldn't load the chats.",
+    projectInstructions: 'Instructions',
+    projectInstructionsHint: 'Every chat in this project follows them.',
+    projectAddInstructions: 'Add instructions',
+    projectFiles: 'Files',
+    projectFilesHint: 'Every chat in this project can open them.',
+    projectAddFiles: 'Add files',
+    projectFilesLoadFailed: "Couldn't load the files.",
+    projectFilesFull: 'A project holds at most {limit} files.',
+    projectRemoveFile: 'Remove',
+    confirmProjectRemoveFile: 'Click again to remove',
+    projectRemoveFileFailed: "Couldn't remove the file.",
+    moveToProject: 'Move to project',
+    noProject: 'No project',
+    moveToProjectFailed: "Couldn't move the chat.",
 
     blockPreparing: 'Preparing {label}…',
     blockFailed: "Couldn't display this {label}",
@@ -1038,19 +1186,15 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     usageSummary: '{turnCredits} this turn; {conversationCredits} this conversation.',
     usageContextWindow: 'Context window',
     usageLimitUnknown: '{tokens} · limit unknown',
-    usageLastPromptNote: "this agent's last prompt",
-    usageSubAgentContext: 'Sub-agent · {name}',
-    usageLargestPrompt: 'largest prompt',
-    usageOwnContextNote: 'its own context; ends with the run',
     usageNearLimit: "The conversation is near the model's limit. Start a new one to keep answers reliable.",
     usageThisTurn: 'This turn',
     usageThisAgent: 'This agent',
-    usageSubAgents: { other: 'Sub-agents ({count})' },
+    usageSessions: { one: '{count} session', other: '{count} sessions' },
     usageWholeConversation: 'Whole conversation',
     usageFreeCalls: 'Free calls this turn',
     usageWaived: '{credits} waived',
-    usageSubAgentTree: 'Sub-agent tree',
-    usageTreeLimitReached: 'limit reached — no new sub-agents this turn',
+    usageTurnLimit: 'Limit for one message',
+    usageTurnLimitReached: 'limit reached — no new sessions this turn',
     usageTokens: '{input} in · {output} out · {steps}',
     credits: { one: '{count} credit', other: '{count} credits' },
     steps: { one: '{count} step', other: '{count} steps' },
@@ -1131,7 +1275,6 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     durationMinutes: '{minutes} min {seconds} s',
 
     defaultUserName: 'User',
-    subAgentName: 'Sub-agent',
     toolName: 'Tool',
     attachmentName: 'Attachment',
     fileName: 'File',
@@ -1141,7 +1284,6 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     confirmAction: 'Confirm Action',
 
     editSend: 'Send',
-    subAgentFailed: '{name} — failed',
     closeWithShortcut: 'Close (Esc)',
     previousPage: 'Previous page',
     nextPage: 'Next page',
@@ -1161,6 +1303,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     approvalOnServer: 'The assistant wants to run {tool} on the server.',
     approvalInAppWith: 'The assistant wants to run {tool} in this app with:',
     approvalOnServerWith: 'The assistant wants to run {tool} on the server with:',
+    approvalMessageTo: 'The assistant wants to send this message to “{title}”:',
+    approvalMessageToChat: 'The assistant wants to send this message to another chat:',
     errorGeneric: 'Something went wrong. Please try again.',
     creditsStopped: "The credits ran out, so this stopped here. What was done so far is kept, and you can continue it once they're renewed or raised.",
     creditsStoppedProvider: 'The account behind your organization ran out of credits, so this stopped here. What was done so far is kept, and you can continue it once it has some.',
@@ -1236,6 +1380,11 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     toolNameSearchSkills: 'Search skills',
     toolNameLoadSkill: 'Load skill',
     toolNameReadFile: 'Read file',
+    toolNameSendUserFile: 'Show file',
+    toolNameStartSession: 'Start session',
+    toolNameSendMessage: 'Send message',
+    toolNameSearchSessionTranscripts: 'Search chats',
+    toolNameReadSession: 'Read chat',
 };
 
 /** A label's name. The deprecated 4.1 names ({@link DeprecatedLabelKey}) are not label names. */
@@ -1303,10 +1452,6 @@ export interface DeprecatedLabels {
     readonly activityRanRepeated: string;
     /** @deprecated Use `activityRanTools`. */
     readonly activityRanOther: string;
-    /** @deprecated Use `activityUsedAgent`. */
-    readonly activityAgentOne: string;
-    /** @deprecated Use `activityUsedAgents`. */
-    readonly activityAgentOther: string;
 }
 
 /**
@@ -1344,8 +1489,6 @@ export const DEPRECATED_LABEL_ALIASES: Readonly<Record<DeprecatedLabelKey, { key
     activityRanOne: { key: 'activityRanTool' },
     activityRanRepeated: { key: 'activityRanToolTimes' },
     activityRanOther: { key: 'activityRanTools' },
-    activityAgentOne: { key: 'activityUsedAgent' },
-    activityAgentOther: { key: 'activityUsedAgents' },
 });
 
 /**

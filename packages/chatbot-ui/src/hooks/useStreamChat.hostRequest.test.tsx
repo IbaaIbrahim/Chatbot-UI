@@ -9,9 +9,9 @@ import type { StreamChatClient, StreamEvent } from '../api/StreamClient';
 import type { MessageStep } from '../components/MessageBubble/MessageBubble';
 
 /**
- * What a turn's transcript shows for a host request: nothing of its own. The
- * meta-tool it serves already has a row (from ``tool_request``, under the same
- * step uuid), and a sub-agent's start-up fetch has none at all.
+ * What a turn's transcript shows for a call, live. A host request shows nothing
+ * of its own: the meta-tool it serves already has a row (from ``tool_request``,
+ * under the same step uuid). A call that works through a session is its row.
  *
  * Driven through the real hook with a client that replays a fixed list of
  * frames, shaped as `GatewayStreamClient` hands them to ``onEvent``.
@@ -73,9 +73,6 @@ async function sendTurn(frames: StreamEvent[]): Promise<MessageStep[]> {
     return assistant!.steps ?? [];
 }
 
-const allSteps = (steps: MessageStep[]): MessageStep[] =>
-    steps.flatMap(step => [step, ...allSteps(step.subSteps ?? [])]);
-
 describe('useStreamChat — host requests draw no row', () => {
     it('a meta-tool that asked the browser shows one row, settled by its result', async () => {
         const steps = await sendTurn([
@@ -99,22 +96,24 @@ describe('useStreamChat — host requests draw no row', () => {
         const toolRows = steps.filter(step => step.type === 'tool-call');
         expect(toolRows).toHaveLength(1);
         expect(toolRows[0]).toMatchObject({ id: 'step-load', toolSlug: 'load_skill', toolStatus: 'completed' });
-        expect(allSteps(steps).some(step => step.toolSlug === HOST_REQUEST_SLUG)).toBe(false);
+        expect(steps.some(step => step.toolSlug === HOST_REQUEST_SLUG)).toBe(false);
     });
 
-    it('a sub-agent\'s start-up fetch shows nothing, in or out of its block', async () => {
-        const steps = await sendTurn([
-            event('sub_agent_started', { step_uuid: 'step-delegate', child_job_uuid: 'child-1', agent_name: 'Builder' }),
-            event('client_tool_call', {
-                step_uuid: 'bootstrap-1', tool_slug: HOST_REQUEST_SLUG,
-                tool_input: { op: 'all_definitions', shared_only: true },
-            }, 'child-1'),
+    it("a call that works through a session is one row, settled by the session's answer", async () => {
+        const answer = { session_id: 's-1', title: 'Supplier research', status: 'completed', answer: 'Three.', files: [] };
+        const started = event('tool_request', {
+            step_uuid: 'step-start', tool_slug: 'start_session', dispatch_mode: 'session',
+            tool_input: { title: 'Supplier research', prompt: 'Find three.' },
+        });
+        const [card, ...others] = await sendTurn([
+            started,
+            event('tool_result', { step_uuid: 'step-start', tool_slug: 'start_session', status: 'completed', tool_output: answer }),
         ]);
 
-        const block = steps.find(step => step.type === 'sub-agent');
-        expect(block).toBeDefined();
-        expect(block!.subSteps).toEqual([]);
-        expect(allSteps(steps).some(step => step.id === 'bootstrap-1')).toBe(false);
+        expect(others).toEqual([]);
+        expect(card).toMatchObject({
+            id: 'step-start', type: 'session', toolStatus: 'completed', toolArgs: { title: 'Supplier research' }, toolResult: answer,
+        });
     });
 
     it('an ordinary client tool call still gets its row', async () => {

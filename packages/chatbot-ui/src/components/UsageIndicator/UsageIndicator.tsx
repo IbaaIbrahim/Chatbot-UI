@@ -119,8 +119,8 @@ const MeterRow: React.FC<MeterRowProps> = ({ label, value, ratio, warn, note, su
  * which read as the whole cost and dropped back with every new turn. On click —
  * and closed only by a second click on the trigger, a click outside, or Escape —
  * a card with the context window against the model's limit, this turn's and
- * this conversation's credits, the tokens, any waived free calls, and the
- * sub-agent tree against its ceiling when one is set. With `details` off there
+ * this conversation's credits, the tokens, any waived free calls, and what the
+ * message and its sessions spent against their ceiling when one is set. With `details` off there
  * is no card and nothing to click: the ring and the total are the whole of it.
  * *Until 3.1 the number was the window's percentage when the model's window was
  * known, and the latest turn's credits otherwise.*
@@ -160,9 +160,8 @@ export const UsageIndicator: React.FC<UsageIndicatorProps> = ({ summary, details
         };
     }, [open]);
     const {
-        turn, ownRun, subAgents, subAgentContext, conversationCredits, turns, context, tree, contextPressure, live,
+        turn, ownCredits, sessions, conversationCredits, turns, context, tree, contextPressure, live,
     } = summary;
-    const subAgentRatio = subAgentContext?.context.ratio ?? null;
 
     const ratio = context?.ratio ?? null;
     const window = context?.max_input_tokens ?? null;
@@ -222,27 +221,10 @@ export const UsageIndicator: React.FC<UsageIndicatorProps> = ({ summary, details
                     label={labels.usageContextWindow}
                     value={window !== null && ratio !== null
                         ? ofLimit(format.tokens(context!.input_tokens), format.tokens(window), ratio)
-                        : limitUnknown(context?.input_tokens ?? ownRun.input_tokens)}
+                        : limitUnknown(context?.input_tokens ?? turn.input_tokens)}
                     ratio={ratio}
                     warn={pressured}
-                    note={subAgents ? labels.usageLastPromptNote : undefined}
                 />
-                {subAgentContext && (
-                    <MeterRow
-                        sub
-                        label={formatLabel(labels.usageSubAgentContext, { name: subAgentContext.agentName || labels.usageLargestPrompt })}
-                        value={subAgentContext.context.max_input_tokens !== null && subAgentRatio !== null
-                            ? ofLimit(
-                                format.tokens(subAgentContext.context.input_tokens),
-                                format.tokens(subAgentContext.context.max_input_tokens),
-                                subAgentRatio,
-                            )
-                            : limitUnknown(subAgentContext.context.input_tokens)}
-                        ratio={null}
-                        warn={subAgentRatio !== null && subAgentRatio >= NEAR_WINDOW_RATIO}
-                        note={labels.usageOwnContextNote}
-                    />
-                )}
                 {pressured && (
                     <p className="cb-usage-hint">{labels.usageNearLimit}</p>
                 )}
@@ -257,21 +239,14 @@ export const UsageIndicator: React.FC<UsageIndicatorProps> = ({ summary, details
                     ratio={conversationCredits > 0 ? turn.credits_charged / conversationCredits : null}
                     note={describeFigures(turn, format)}
                 />
-                {subAgents && (
+                {sessions && (
                     <>
+                        <MeterRow sub label={labels.usageThisAgent} value={credits(ownCredits)} ratio={null} />
                         <MeterRow
                             sub
-                            label={labels.usageThisAgent}
-                            value={credits(ownRun.credits_charged)}
+                            label={format.plural(labels.usageSessions, sessions.count)}
+                            value={credits(sessions.credits)}
                             ratio={null}
-                            note={describeFigures(ownRun, format)}
-                        />
-                        <MeterRow
-                            sub
-                            label={format.plural(labels.usageSubAgents, subAgents.count)}
-                            value={credits(subAgents.figures.credits_charged)}
-                            ratio={null}
-                            note={describeFigures(subAgents.figures, format)}
                         />
                     </>
                 )}
@@ -290,13 +265,13 @@ export const UsageIndicator: React.FC<UsageIndicatorProps> = ({ summary, details
                 )}
                 {showTree && tree && (
                     <MeterRow
-                        label={labels.usageSubAgentTree}
+                        label={labels.usageTurnLimit}
                         value={ceiling !== null
                             ? ofLimit(format.number(tree.credits_spent), format.number(ceiling), tree.credits_spent / ceiling)
                             : credits(tree.credits_spent)}
                         ratio={treeRatio}
                         warn={Boolean(tree.ceiling_reached)}
-                        note={tree.ceiling_reached ? labels.usageTreeLimitReached : undefined}
+                        note={tree.ceiling_reached ? labels.usageTurnLimitReached : undefined}
                     />
                 )}
 

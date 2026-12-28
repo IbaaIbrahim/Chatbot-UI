@@ -28,7 +28,7 @@ export const isJobOver = (job: ConversationJob): boolean => OVER_STATUSES.has(jo
 
 /** A client tool call the application still owes an answer for. */
 export interface PendingClientToolCall {
-    /** The job to POST the answer to. A sub-agent's call belongs to the child. */
+    /** The job to POST the answer to. */
     jobUuid: string;
     /** The orchestrator's correlation key for the call. */
     stepUuid: string;
@@ -48,10 +48,10 @@ const waitsForAnswer = (step: ConversationStep): boolean =>
 const isUnanswered = (step: ConversationStep): boolean =>
     step.status === 'running' || waitsForAnswer(step);
 
-/** A job that is over waits for nothing, and nor does a sub-agent under it. */
+/** A job that is over waits for nothing. */
 function clientCallsOf(job: ConversationJob, matches: (step: ConversationStep) => boolean): PendingClientToolCall[] {
     if (isJobOver(job)) return [];
-    const own = job.steps
+    return job.steps
         .filter(step => step.step_type === 'tool_call'
             && step.dispatch_mode === 'client'
             // A host request from before ADR-024 was never the transcript's to answer.
@@ -63,16 +63,13 @@ function clientCallsOf(job: ConversationJob, matches: (step: ConversationStep) =
             toolSlug: step.tool_slug ?? '',
             toolInput: step.tool_input,
         }));
-    return [...own, ...(job.sub_agent_jobs ?? []).flatMap(child => clientCallsOf(child, matches))];
 }
 
 /**
  * Every client tool call in this thread that is still waiting on an answer.
  *
  * The transcript carries all an answer needs: the arguments in `tool_input`, and
- * the correlation key as the step's own uuid. A sub-agent's call reports the
- * **child's** uuid as `jobUuid`, because the orchestrator binds a step to the job
- * that dispatched it and drops an answer claiming any other.
+ * the correlation key as the step's own uuid.
  *
  * A call listed here may be running in the tab that sent the message right now.
  * Running it again from the history would act twice on the host application;

@@ -1,0 +1,78 @@
+/* The files a turn's calls made or show, under those calls. Rows are Files.css's. */
+.cb-call-files {
+    --cb-call-image-size: 400px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-2);
+    margin-block: var(--cb-space-2) var(--cb-space-3);
+}
+
+.cb-call-images {
+    display: flex;
+}
+
+/* Several: whole images in square tiles, two in a row or more. */
+.cb-call-images.is-several {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(180px, calc(50% - var(--cb-space-1))), 1fr));
+    gap: var(--cb-space-2);
+}
+
+:root .cb-call-image {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: var(--cb-radius-md);
+    background-color: var(--cb-surface-sunken);
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    cursor: pointer;
+}
+
+:root .cb-call-image:hover {
+    border-color: var(--cb-border-strong);
+}
+
+:root .cb-call-image:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
+/* A square until it arrives, as most are, so the text under it stays in place. */
+.cb-call-image.is-loading,
+.cb-call-image.is-failed,
+.cb-call-images.is-several .cb-call-image {
+    width: 100%;
+    max-width: var(--cb-call-image-size);
+    aspect-ratio: 1;
+}
+
+.cb-call-image.is-loading {
+    background: linear-gradient(
+        90deg,
+        var(--cb-surface-raised) 0%,
+        var(--cb-surface-hover) 50%,
+        var(--cb-surface-raised) 100%
+    );
+    background-size: 200% 100%;
+    animation: cb-files-shimmer 1.4s ease-in-out infinite;
+}
+
+.cb-call-image img {
+    display: block;
+    max-width: 100%;
+    max-height: var(--cb-call-image-size);
+    object-fit: contain;
+}
+
+.cb-call-images.is-several .cb-call-image img {
+    width: 100%;
+    height: 100%;
+}

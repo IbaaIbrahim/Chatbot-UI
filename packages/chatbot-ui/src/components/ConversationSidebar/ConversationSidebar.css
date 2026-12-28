@@ -30,7 +30,7 @@
 }
 
 .cb-sidebar-delete-btn:hover {
-    color: #ef4444;
+    color: var(--cb-status-failed);
     background: rgba(239, 68, 68, 0.1);
 }
 
@@ -88,12 +88,7 @@
 }
 
 :root .cb-sidebar-nav-item.active {
-    background: var(--cb-accent-tint-12);
-}
-
-[data-theme='dark'] .cb-sidebar-nav-item.active,
-.cb-chat-container:not([data-theme='light']) .cb-sidebar-nav-item.active {
-    background: var(--cb-accent-tint-24);
+    background: var(--cb-accent-tint-chosen);
 }
 
 .cb-sidebar-nav-primary {
@@ -198,9 +193,19 @@
 }
 
 /* The title gives way to the row's actions instead of pushing them out. */
-.cb-conversation-item .cb-conversation-title {
+.cb-conversation-names {
     flex: 1;
     min-width: 0;
+}
+
+/* Under a session's title: the chat that started it. */
+.cb-conversation-origin {
+    overflow: hidden;
+    color: var(--cb-text-tertiary);
+    font-size: 11px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* --- Row actions: the "more" button and its menu --------------------------- */
@@ -259,6 +264,12 @@
 .cb-sidebar-row-menu .cb-header-menu-item {
     padding: 7px 10px;
     font-size: 13px;
+}
+
+/* One size for every icon, drawn at 13 to 16px, so that the words line up. */
+.cb-sidebar-row-menu .cb-header-menu-item svg {
+    width: 14px;
+    height: 14px;
 }
 
 .cb-sidebar-row-menu .cb-header-menu-item.is-starred svg {

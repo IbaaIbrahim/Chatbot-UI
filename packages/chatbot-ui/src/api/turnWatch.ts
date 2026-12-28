@@ -12,8 +12,8 @@
  * - `stalled` — nothing has moved for {@link TURN_SILENCE_LIMIT_MS}: the run is
  *   lost, or as good as.
  *
- * The one wait with no limit is on the user: an approval or a questionnaire this
- * page shows, which the platform holds for as long as they take.
+ * A wait with no deadline has no limit here either: on the user, for an approval or
+ * a questionnaire this page shows, and on a session the turn started.
  */
 
 import { TURN_SILENCE_LIMIT_MS, type TurnState } from '../common/runningTurn';
@@ -86,8 +86,8 @@ export class TurnWatch {
         if (state?.isOver) return this.conclude('settled');
         if (state) this.lastActivityAt = Math.max(this.lastActivityAt, state.lastActivityAt);
 
-        const isWaitingOnUser = Boolean(state?.awaitsDecision) || this.options.isAskingUser();
-        if (!isWaitingOnUser && Date.now() - this.lastActivityAt > TURN_SILENCE_LIMIT_MS) {
+        const mayBeSilent = Boolean(state?.waitsWithoutDeadline) || this.options.isAskingUser();
+        if (!mayBeSilent && Date.now() - this.lastActivityAt > TURN_SILENCE_LIMIT_MS) {
             return this.conclude('stalled');
         }
         this.checkDelay = Math.min(this.checkDelay * 2, LONGEST_CHECK_MS);

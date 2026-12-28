@@ -16,8 +16,6 @@ import type { ChatActions, FilesChangedPayload } from '../../store/types';
 import type { BlockRenderer, BlockRenderProps, ChatbotConfig } from '../../common/chatbotConfig';
 import type { StreamChatClient } from '../../api/StreamClient';
 import { blockKeyOf } from '../../common/markdownBlocks';
-import type { BlockRecord } from '../../api/types';
-import { mergeConversation } from './conversationItems';
 import { formatRelativeDate } from './FilesShared';
 
 // The attachment viewer's PDF library needs DOMMatrix, which jsdom lacks. The
@@ -81,7 +79,6 @@ function wireBlock(uuid: string, overrides: Record<string, unknown> = {}): Recor
     return {
         uuid,
         job_uuid: JOB,
-        turn_job_uuid: JOB,
         conversation_uuid: CONVERSATION,
         conversation_title: 'Inspection trends',
         language: 'chart',
@@ -122,7 +119,7 @@ function blockEntry(block: Record<string, unknown>): Record<string, unknown> {
         kind: block.kind,
         title: block.title,
         created_at: block.created_at,
-        job_uuid: block.turn_job_uuid,
+        job_uuid: block.job_uuid,
         conversation_uuid: block.conversation_uuid,
         conversation_title: block.conversation_title,
         file: null,
@@ -1057,7 +1054,7 @@ describe('the Artifacts view, in place of the chat', () => {
 
         const view = stage.querySelector<HTMLElement>(':scope > [role="region"][aria-label="Artifacts"]');
         expect(view).not.toBeNull();
-        expect(stage.classList.contains('is-showing-artifacts')).toBe(true);
+        expect(stage.classList.contains('is-showing-view')).toBe(true);
         // The chat is out of sight and out of reach of assistive technology —
         // still mounted, so the draft is there to come back to.
         expect(chat.getAttribute('aria-hidden')).toBe('true');
@@ -1077,7 +1074,7 @@ describe('the Artifacts view, in place of the chat', () => {
         act(() => button(view!, 'Close')!.click());
         await settle();
         expect(stage.querySelector('[role="region"]')).toBeNull();
-        expect(stage.classList.contains('is-showing-artifacts')).toBe(false);
+        expect(stage.classList.contains('is-showing-view')).toBe(false);
         expect(chat.getAttribute('aria-hidden')).toBeNull();
         expect(composer.value).toBe('A draft about pumps');
         expect(navEntry(page, 'Artifacts').getAttribute('aria-current')).toBeNull();
@@ -2006,13 +2003,13 @@ describe('the conversation files panel — everything of the conversation', () =
 
     it("lists the answers' blocks beside the files — one per turn and key, the server's and the transcript's together", async () => {
         storage.conversationBlocks = [
-            // Indexed: the turn's Scores, listed twice (it was drawn twice), and a
-            // sub-agent's Pumps under the same turn — all already in the transcript.
+            // Indexed: the turn's Scores, listed twice (it was drawn twice), and
+            // its Pumps — all already in the transcript.
             wireBlock('srv-scores', { block_key: SCORES_KEY, title: 'Scores', position: 0 }),
             wireBlock('srv-scores-again', { block_key: SCORES_KEY, title: 'Scores', position: 2 }),
-            wireBlock('srv-pumps', { job_uuid: 'job-sub', block_key: PUMPS_KEY, title: 'Pumps', position: 1 }),
+            wireBlock('srv-pumps', { block_key: PUMPS_KEY, title: 'Pumps', position: 1 }),
             // An older turn the transcript does not hold.
-            wireBlock('srv-old', { job_uuid: 'job-0', turn_job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
+            wireBlock('srv-old', { job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
         ];
         const page = await openPanel();
 
@@ -2268,8 +2265,8 @@ describe('the conversation files panel — everything of the conversation', () =
 
     it("fetches a block the transcript does not hold before drawing it, and says when it cannot", async () => {
         storage.conversationBlocks = [
-            wireBlock('srv-old', { job_uuid: 'job-0', turn_job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
-            wireBlock('srv-gone', { job_uuid: 'job-0', turn_job_uuid: 'job-0', block_key: 'gone1', title: 'Gone', created_at: '2026-10-01T08:00:00Z' }),
+            wireBlock('srv-old', { job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
+            wireBlock('srv-gone', { job_uuid: 'job-0', block_key: 'gone1', title: 'Gone', created_at: '2026-10-01T08:00:00Z' }),
         ];
         storage.blockSources = { 'srv-old': '{"type":"line","title":"Last week"}' };
         const page = await openPanel();
@@ -2289,7 +2286,7 @@ describe('the conversation files panel — everything of the conversation', () =
     it('opens a block it fetched only where it was asked for: not under a conversation picked meanwhile, nor after the panel closed (review of 2026-10-14)', async () => {
         const LAST_WEEK = '{"type":"line","title":"Last week"}';
         storage.conversationBlocks = [
-            wireBlock('srv-old', { job_uuid: 'job-0', turn_job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
+            wireBlock('srv-old', { job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
         ];
         storage.blockSources = { 'srv-old': LAST_WEEK };
         // The block's body waits here until released.
@@ -2429,7 +2426,7 @@ describe('the conversation files panel — everything of the conversation', () =
             scrolls.push({ element: this, options });
         };
         storage.conversationBlocks = [
-            wireBlock('srv-old', { job_uuid: 'job-0', turn_job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
+            wireBlock('srv-old', { job_uuid: 'job-0', block_key: 'old1', title: 'Last week', created_at: '2026-10-01T09:00:00Z' }),
         ];
         const page = renderInContainer('fullscreen', {}, BLOCK_CONFIG, [wireJob(JOB, ANSWER)]);
         await settle();
@@ -2493,7 +2490,7 @@ describe('the conversation files panel — everything of the conversation', () =
         expect(reads()).toBe(readsBefore);
         // The platform has indexed the turn by now.
         storage.conversationBlocks = [
-            wireBlock('srv-live', { job_uuid: 'job-live', turn_job_uuid: 'job-live', block_key: blockKeyOf('chart', '{"title":"Live one"}'), title: 'Live one, indexed' }),
+            wireBlock('srv-live', { job_uuid: 'job-live', block_key: blockKeyOf('chart', '{"title":"Live one"}'), title: 'Live one, indexed' }),
         ];
         await settle(1600);
         expect(reads()).toBe(readsBefore + 1);
@@ -2591,55 +2588,6 @@ describe('the conversation files panel — everything of the conversation', () =
         expect(page.querySelector('.cb-files-panel .cb-files-error')?.textContent).toContain("Couldn't load the files.");
     });
 
-    it("lists a handoff child's block once, under the turn that handed over, after a reload", async () => {
-        const handoff = {
-            ...wireJob('job-child', `Analyst here.\n\n${chartFence(PUMPS)}\n`, '2026-10-13T09:01:00Z'),
-            triggered_by_job_uuid: JOB,
-            handoff: true,
-        };
-        // The platform's turn of the child's block is the parent's job.
-        storage.conversationBlocks = [
-            wireBlock('srv-pumps', { job_uuid: 'job-child', turn_job_uuid: JOB, block_key: PUMPS_KEY, title: 'Pumps', position: 0 }),
-        ];
-        const page = await openPanel({ jobs: [wireJob(JOB, 'Over to the analyst.'), handoff] });
-
-        expect(panelTitles(page).filter(title => title === 'Pumps')).toHaveLength(1);
-        const row = rowTitled(page, 'Pumps')!;
-        // From the transcript too: "Show in chat" can go to it.
-        expect(row.querySelector('.cb-file-action-locate')?.getAttribute('aria-disabled')).toBeNull();
-
-        act(() => row.querySelector<HTMLButtonElement>('.cb-file-main')!.click());
-        await settle();
-        // Saved against the turn, as the platform indexed it.
-        expect(lastChart()).toMatchObject({ source: PUMPS, jobUuid: JOB, blockKey: PUMPS_KEY });
-    });
-});
-
-describe('mergeConversation', () => {
-    it("files a transcript block keyed by a sub-agent's or handoff child's job under the turn the platform names", () => {
-        const block = {
-            turnJobUuid: 'job-child',
-            messageId: 'job-child-assistant',
-            language: 'chart',
-            source: PUMPS,
-            meta: null,
-            blockKey: PUMPS_KEY,
-            messageText: chartFence(PUMPS),
-            createdAt: '2026-10-13T09:00:00.000Z',
-            messageIndex: 1,
-        };
-        const record = {
-            uuid: 'srv-pumps', job_uuid: 'job-child', turn_job_uuid: 'job-parent', conversation_uuid: CONVERSATION,
-            conversation_title: null, language: 'chart', kind: 'chart', block_key: PUMPS_KEY, title: 'Pumps',
-            position: 0, created_at: '2026-10-13T09:00:00Z', saved: false, artifact_uuids: [],
-        } as BlockRecord;
-        const items = mergeConversation([], [record], [block]);
-        expect(items).toHaveLength(1);
-        expect(items[0]).toMatchObject({
-            type: 'block',
-            block: { turnJobUuid: 'job-parent', serverUuid: 'srv-pumps', messageId: 'job-child-assistant', source: PUMPS },
-        });
-    });
 });
 
 describe('saving through the chat — blocks and generated files', () => {

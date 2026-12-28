@@ -29,6 +29,7 @@ export type {
     ChatEventHandler,
     ConversationSearch,
     FilesChangedPayload,
+    ProjectsView,
     StandingContextService,
     SkillsAdapter,
     SkillsStatus,
@@ -181,6 +182,11 @@ export {
     MAX_ARTIFACT_OFFSET,
 } from './api/StorageClient';
 export type { StorageClientConfig } from './api/StorageClient';
+
+// --- Projects (6.0): `ChatContainer` renders both; for a host with its own layout ---
+export { ProjectsPanel } from './components/Projects/ProjectsPanel';
+export { MoveToProjectDialog } from './components/Projects/MoveToProjectDialog';
+
 export { ConversationDrawer } from './components/ConversationDrawer/ConversationDrawer';
 export type { ConversationDrawerProps } from './components/ConversationDrawer/ConversationDrawer';
 
@@ -216,7 +222,7 @@ export type { ToolNameOptions } from './common/toolConfig';
 // (ADR-024 §6), and the four from before it in older transcripts — and the
 // compact text their steps render as.
 export { META_TOOL_SLUGS, isMetaTool, describeMetaTool, LEGACY_HOST_REQUEST_SLUG, isLegacyHostRequest } from './common/metaTools';
-// The activity section: runs of thinking, tool calls and sub-agents drawn as one
+// The activity section: runs of thinking and tool calls drawn as one
 // collapsible row, with a live header and a finished count.
 export { groupActivity, summarizeActivity, describeLatestActivity, isActivityStep, isStepRunning } from './common/activity';
 export type { ActivityItem, ActivityLine, ActivityLabels, ToolNamer } from './common/activity';
@@ -249,11 +255,20 @@ export type {
     ChatState,
     AttachedFile,
     ConversationSummary,
+    ConversationLink,
     ConversationDetail,
+    ChatSession,
+    ChatSessions,
+    SessionMessage,
     ConversationJob,
     ConversationStep,
     ConversationListResponse,
     ConversationListFilters,
+    ConversationProject,
+    Project,
+    ProjectSummary,
+    ProjectDraft,
+    ProjectListResponse,
     PendingApproval,
     UserCredits,
     CreditGrant,

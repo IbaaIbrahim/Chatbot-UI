@@ -19,15 +19,15 @@
     padding: 0;
     border: none;
     background: transparent;
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--cb-text-secondary);
     cursor: pointer;
     border-radius: 4px;
     transition: background 0.15s, color 0.15s;
 }
 
 .cb-branch-nav-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.95);
+    background: var(--cb-surface-hover);
+    color: var(--cb-text-primary);
 }
 
 .cb-branch-nav-btn:disabled {
@@ -36,7 +36,7 @@
 }
 
 .cb-branch-nav-label {
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--cb-text-secondary);
     font-size: 11px;
     font-weight: 500;
     min-width: 28px;

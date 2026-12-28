@@ -122,7 +122,7 @@ function tools(): Record<string, ToolConfig> {
         },
         validate_checklist: {
             run: vi.fn(() => ({ is_valid: true })),
-            definition: { description: 'Validate.', input_schema: schema, share_with_sub_agents: true },
+            definition: { description: 'Validate.', input_schema: schema },
         },
         read_page_context: { run: vi.fn(() => ({ page: 'Assets' })) },
         generate_structured_output: { preview: vi.fn() },

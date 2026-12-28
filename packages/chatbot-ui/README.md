@@ -24,13 +24,18 @@ changes — not on every streamed token.
 - [What the Gateway must serve](#what-the-gateway-must-serve)
 - [Your own layout](#your-own-layout)
 - [A fixed agent for one screen](#a-fixed-agent-for-one-screen)
+- [Sessions: work done in another chat](#sessions-work-done-in-another-chat)
 - [Meta-tool steps](#meta-tool-steps)
 - [The app's tools and skills](#the-apps-tools-and-skills)
 - [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
+- [Naming another chat: the `@` menu](#naming-another-chat-the--menu)
+- [Projects: chats that belong together](#projects-chats-that-belong-together)
 - [MCP servers: the `+` menu](#mcp-servers-the--menu)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
+- [Migrating from 5.3 (6.0)](#migrating-from-53-60)
+- [Migrating from 5.2 (5.3)](#migrating-from-52-53)
 - [Migrating from 5.1 (5.2)](#migrating-from-51-52)
 - [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
@@ -113,6 +118,8 @@ call re-renders on every change unless it is paired with an equality function;
 | `usageSummary` | The consumption figures the usage ring shows. |
 | `pendingQuestions` | The questions an `ask_user_questions` call is waiting on, or `null`. |
 | `staleClientCall` | The open turn waits on a client tool this page can no longer answer. |
+| `sessions`, `openedSession` | What the sessions the open conversation started are doing (`ChatSession[]`, one for each call), and, when the open conversation is itself one, the chat that started it and whether the list leaves it out (`{ startedBy, hidden }`, else `null`). Since 6.0. See [Sessions](#sessions-work-done-in-another-chat). |
+| `canUseProjects`, `projectsView`, `chatProject`, `movingConversation` | [Projects](#projects-chats-that-belong-together): whether the chat has them; what the "Projects" view shows in place of the chat (`{ projectId }`, the list with `null`), or `null` while the chat shows; the project the open chat is in or a new one will start in (`{ uuid, title }`); and the chat "Move to project" is open for. Since 6.0. |
 | `activeConversationId` | The conversation on screen, or `null` for a new one. |
 | `conversations`, `starredConversations` | Recents (the unstarred ones when starring is supported) and Starred. |
 | `starringSupported` | The Gateway reports `starred_at`, so a star will persist. |
@@ -147,12 +154,18 @@ closure to capture: every call acts on the current state.
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
-| `newChat()` | Starts a new conversation (and leaves the Artifacts view for it). |
-| `selectConversation(id)` | Loads a conversation (and leaves the Artifacts view for it); resolves to `false` if it could not. |
+| `startSession(stepUuid)`, `keepSession(conversationId)` | Starts the session an agent suggested in a step, and resolves once it is there; puts a hidden session in the chat list. Each rejects when the server refuses. Since 6.0. |
+| `openProjects()`, `openProject(id)`, `closeProjects()` | The "Projects" view, in the chat column in place of the transcript and the composer: the list, or one project's page. Since 6.0. |
+| `newProjectChat({ uuid, title })` | Starts a new conversation, which its first message puts in the project. Since 6.0. |
+| `chooseProject(conversation)`, `closeChooseProject()` | The "Move to project" dialog for a conversation of the list. Since 6.0. |
+| `moveConversation(id, projectId)` | Puts a conversation in a project, or with `null` in none; rejects when the server refuses. Since 6.0. |
+| `newChat()` | Starts a new conversation (and leaves the Artifacts or the Projects view for it). |
+| `selectConversation(id)` | Loads a conversation (and leaves the Artifacts or the Projects view for it); resolves to `false` if it could not. |
 | `deleteConversation(id)` | Rejects when the server refuses, and then removes nothing. |
 | `setConversationStarred(id, starred)` | Moves the conversation between Starred and Recents at once, and back if the server refuses. |
 | `renameConversation(id, title)` | Shows the new title at once, and the old one again if the server refuses. A blank title changes nothing. |
 | `searchConversations(query)` | Searches on the server; an empty query ends the search. |
+| `findConversations(title)` | Resolves to the latest conversations the open one reaches (those of its project, or those in none) whose title holds the text, read from the server; the list on screen stays as it is. Since 6.0. |
 | `refreshConversations()`, `loadMoreConversations()` | The list. |
 | `copyConversationId()` | Copies the active conversation's id. |
 | `copyConversationLink()` | Copies the provider's `conversationLink` for the active conversation; nothing without one. |
@@ -183,6 +196,8 @@ other handlers.
 | `conversation.starred` | `{ conversationId, starred }` | The server accepted a star or unstar. |
 | `conversation.renamed` | `{ conversationId, title }` | The server accepted a rename. |
 | `conversation.deleted` | `{ conversationId }` | The server accepted a delete. |
+| `conversation.kept` | `{ conversationId }` | The server put a hidden session in the chat list. Since 6.0. |
+| `conversation.moved` | `{ conversationId, projectId }` | The server put a conversation in a project, or with `null` in none. Since 6.0. |
 | `chat.files.changed` | `{ change: 'saved' \| 'deleted', attachmentUuid, file, conversationId, jobUuid, blockKey, savedFromUuid }` | The server accepted a `saveFile` / `saveArtifact` / `saveGeneratedFile` (`file` is what it stored; `blockKey` names the block an artifact was saved from, `savedFromUuid` the generated file a copy was saved from) or a `deleteArtifact` (`file` is `null`). |
 
 Use `useChatState` to render the current value of something, and `useChatEvent` to
@@ -417,6 +432,7 @@ const config: ChatbotConfig = {
   composer: { mic: true, onVoiceInput: startDictation, usageDetails: false },
   sidebar: { items: [{ id: 'tasks', label: 'Tasks', icon: <Box />, onSelect: openTasks }] },
   markdown: { blockRenderers: BLOCK_RENDERERS },            // fences the host draws; see Rich blocks
+  projects: true,                                           // off by default; see Projects
   greeting: { title: 'Hi {name}, what are we doing today?' },
   suggestions: [...], quickActions: [...], featureCards: [...],
 };
@@ -643,6 +659,7 @@ Its text is the `standing*` labels, plus `edit`, `cancel`, `retry`, `close` and
 | `mic` | `true` | `onVoiceInput` is set — the library records no audio itself. |
 | `onVoiceInput` | — | Called by the mic button. |
 | `creditAlerts` | `true` | The credit notice above the composer, and the send button disabled while the user is out of credits; needs a client that can read the allowance. `false` reads nothing and never disables sending. See [The credit notice](#the-credit-notice-above-the-composer). Since 4.3. |
+| `mentions` | `true` | The menu of the user's other chats at an `@`: see [Naming another chat](#naming-another-chat-the--menu). `false` where the platform gives your agents neither `search_session_transcripts` nor `read_session`, since a chat they cannot read is no use to them. Since 6.0. |
 | `creditWarningThresholds` | `[90]` | Not a control: the percentages of the allowance used at which the notice warns. `[]` warns only once the user is out. Since 4.3. |
 
 **The usage card** (`usageDetails`) reads the platform's per-step usage events,
@@ -652,15 +669,15 @@ What each row means, because two of them are easy to misread:
 | Row | What it is |
 | --- | --- |
 | **Context window** | The size of the agent's *last* prompt — everything sent on its latest model call — against the model's input window (`quota.models.max_input_tokens`). This is the figure that grows as a conversation gets longer, and the one the ring draws. **"limit unknown"** and an empty ring mean the model has no window configured: set it in the admin dashboard, or the platform can neither warn about nor automatically compact a long conversation. |
-| Sub-agent · *name* | The same for the sub-agent with the fullest prompt. Its context is its own and ends with its run. |
 | **This turn** | Credits, and tokens in / out / steps, summed over **every charged step** of the turn: each model call of the agent, and each tool that runs a model of its own. So **"in" is not a context size**: every model call re-sends the whole conversation and is counted again, and a tool such as web research adds what *its* model read. 1.1M in can be eight calls of 30–60k each plus one research call that read 600k of web pages. |
-| This agent / Sub-agents (n) | The turn split between the agent the user is talking to and the sub-agents it started; shown only when it started any. |
+| This agent / *n* sessions | The turn's credits, split between the chat itself and the [sessions](#sessions-work-done-in-another-chat) it started; shown only when it started any. The tokens and steps above are the chat's own. |
+| Limit for one message | What the message and its sessions may spend together, when the platform sets a limit (`max_tree_credits`). Once it is reached, no further session is started for that message. |
 | **Whole conversation** | Credits over every turn of the thread. |
 
 Credits are charged per step and **rounded up per step**, a tool's multiplied by its
 weight first: a model call worth 0.2 of a credit costs 1. "Steps" counts charged
-steps only — meta-tool calls, refusals and the sub-agent hand-off are free and not
-counted.
+steps only — meta-tool calls, refusals and the call that starts a session are free
+and not counted.
 
 **Density.** `'comfortable'` is the roomy box: the text above a row of buttons.
 `'compact'` is a single 48px row — the `+` on the left (with the tools button until
@@ -802,9 +819,24 @@ since 5.2 `metaReadingFile`, `metaReadFile`, `metaReadUnnamedFile`,
 see [Meta-tool steps](#meta-tool-steps)); the activity section
 (`activityThoughts`¹, `activitySearches`¹, `activitySkillLoads`¹,
 `activityToolLoads`¹, `activityFileReads`¹ (5.2), `activityRanTool`, `activityRanToolTimes`¹,
-`activityRanTools`¹, `activityUsedAgent`, `activityUsedAgents`¹,
-`activityAgentWorking`, `activityFailed`¹, `activitySeparator` — see
-[The activity section](#the-activity-section));
+`activityRanTools`¹, `activityFailed`¹, `activitySeparator` — see
+[The activity section](#the-activity-section)); sessions, since 6.0
+(`sessionUntitled`, `sessionSuggested`, `sessionQueued`, `sessionStarting`, `sessionWorking`,
+`sessionWaiting`, `sessionDone`, `sessionFailed`, `sessionStopped`, `sessionMessageSent`,
+`sessionStart`, `sessionDoHere`, `sessionDoHereMessage`, `sessionActionFailed`, `sessionKeep`,
+`sessionMessageFrom`, `sessionMessageFromChat`, `sessionAnswerFrom`,
+`sessionAnswerFromSession`, `sessionBackTo`,
+`sessionBackToChat`, `sessionStartedFrom` — see
+[Sessions](#sessions-work-done-in-another-chat)); projects, since 6.0 (`projects`,
+`projectsEmpty`, `projectsLoadFailed`, `searchProjects`, `noProjectResults`, `newProject`,
+`openProject`, `backToProjects`, `projectName`, `projectDescription`, `createProject`,
+`editProject`, `projectSaveFailed`, `deleteProject`, `confirmDeleteProject`,
+`projectDeleteFailed`, `projectLoadFailed`, `projectGone`, `projectChats`, `projectNoChats`,
+`projectChatsLoadFailed`, `projectInstructions`, `projectInstructionsHint`,
+`projectAddInstructions`, `projectFiles`, `projectFilesHint`, `projectAddFiles`,
+`projectFilesLoadFailed`, `projectFilesFull`, `projectRemoveFile`, `confirmProjectRemoveFile`,
+`projectRemoveFileFailed`, `moveToProject`, `noProject`, `moveToProjectFailed` — see
+[Projects](#projects-chats-that-belong-together));
 rich blocks (`blockPreparing`, `blockFailed`, `blockShowSource`, `blockExpand`,
 `blockMore`, `blockCopySource`, `blockClose` — see [Rich blocks](#rich-blocks-charts-tables-and-cards-in-an-answer));
 a table (`table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`, and the
@@ -830,10 +862,9 @@ attachment viewer (`close`, `closeAttachment`, `attachmentLoadFailed`,
 `otherOption`, `customAnswerPlaceholder`, `previousQuestion`, `nextQuestion`,
 `submit`, `submitted`); usage (`usageTitle`, `usageFootnote`, `usageUpdating`, `usageTrigger`,
 `usageSummaryWithWindow`, `usageSummary`, `usageContextWindow`, `usageLimitUnknown`,
-`usageLastPromptNote`, `usageSubAgentContext`, `usageLargestPrompt`,
-`usageOwnContextNote`, `usageNearLimit`, `usageThisTurn`, `usageThisAgent`,
-`usageSubAgents`¹, `usageWholeConversation`, `usageFreeCalls`, `usageWaived`,
-`usageSubAgentTree`, `usageTreeLimitReached`, `usageTokens`, `credits`¹,
+`usageNearLimit`, `usageThisTurn`, `usageThisAgent`, `usageSessions`¹ (6.0),
+`usageWholeConversation`, `usageFreeCalls`, `usageWaived`, `usageTurnLimit`
+and `usageTurnLimitReached` (6.0), `usageTokens`, `credits`¹,
 `steps`¹, `turns`¹); credit usage
 (`creditsLeft`¹, `creditsUsedOfCap`, `creditGrantPlan`,
 `creditGrantTopUp`, `creditGrantLeft`, `creditsValidUntil`, `creditsNoLimitTitle`,
@@ -848,9 +879,9 @@ name are put together (`actionOnItem` "Download: Q3 report",
 `positionOf` "2 / 5", `pageOf`, `usageOfLimit` "12k / 200k (6.0%)"); units
 (`fileSizeBytes`, `fileSizeKilobytes`, `fileSizeMegabytes`, `tokensThousands`,
 `tokensMillions`, `durationSeconds`, `durationMinutes`); names for what has none
-(`defaultUserName`, `subAgentName`, `toolName`, `attachmentName`, `fileName`,
+(`defaultUserName`, `toolName`, `attachmentName`, `fileName`,
 `downloadFileName`, `imageAlt`, `imageUnavailable`, `confirmAction`); messages and
-the viewer (`editSend`, `subAgentFailed`, `closeWithShortcut`, `previousPage`,
+the viewer (`editSend`, `closeWithShortcut`, `previousPage`,
 `nextPage`, `blockFailedReason`); what the chat writes into a turn
 (`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
 `checkInRecorded`, `approvalInApp`, `approvalOnServer`, `approvalInAppWith`,
@@ -888,7 +919,7 @@ theme.
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
 `addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
-or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `conversation` (a chat in the `@` menu, 6.0), `projects` (a project, wherever one is named, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1141,8 +1172,9 @@ function AuditScreen() {
 
 ## The conversation sidebar
 
-New chat, then **Artifacts** (with a storage API — see [Conversation files and
-artifacts](#conversation-files-and-artifacts)), then the host's `sidebar.items`,
+New chat, then **Projects** (with `config.projects` — see
+[Projects](#projects-chats-that-belong-together)), then **Artifacts** (with a storage API — see
+[Conversation files and artifacts](#conversation-files-and-artifacts)), then the host's `sidebar.items`,
 then **Starred** and **Recents**, with search over all of them. Selecting from an overlay closes it; the
 fullscreen column on a wide screen stays open.
 
@@ -1159,9 +1191,9 @@ left as it is. A host that controls it (`sidebarOpen`) is asked through
   conversations (revision 009, `PATCH /v1/user/conversations/{id}`). On an
   older Gateway, starring could not persist, so it is not offered. A star moves
   the row at once and moves it back if the server refuses.
-- **Search** asks the Gateway (`q`), which matches the stored title and anything
-  the user wrote in the conversation — never a prompt one agent wrote for
-  another. It is debounced (250ms). On a Gateway that predates search, the
+- **Search** asks the Gateway (`q`), which matches the stored title, anything
+  the user wrote in the conversation and, since platform ADR-026, the assistant's
+  answers — never what another chat wrote to it, nor a hidden session. It is debounced (250ms). On a Gateway that predates search, the
   results are narrowed to matching titles on the client instead.
 - **Recents** are grouped Today / Yesterday / Previous 7 days / Older and paged
   20 at a time.
@@ -1413,6 +1445,28 @@ to keep:
   provider keeps fetched files' object URLs in a bounded cache (60 files or
   48 MB, least recently used out first) and lets a deleted artifact's go at once.
 
+### The files of a call
+
+Since 5.3. A platform tool's result may name files for the user, and the chat draws them
+under the call, live and after a reload: an image as itself, several as tiles, any other
+file as its row with its download. Either opens in the viewer.
+
+- **Which files.** The ones the call made, under `generated_files` (an image from
+  `generate_image`), and the ones it shows, under `sent_files`: with the platform's
+  `send_user_file` the model shows a file of the conversation again, whoever made it. An
+  entry is `{ attachment_uuid | file_id, job_uuid, filename, content_type, size_bytes }`. The
+  chat goes by these lists, never by the tool's name, and draws a file named twice in one
+  answer once.
+- It stays in view under its closed [activity section](#the-activity-section). What a
+  [session](#sessions-work-done-in-another-chat) made is drawn once the agent shows it.
+- It needs `storageApiUrl` and `accessToken`: an image is fetched with the user's token
+  once it comes near the visible part of the chat, any other file when it is opened. A
+  `url` in the result is not used.
+- The chat hears of a file a moment before the platform has recorded it, so a 404 is
+  asked about again for 15 s. After that, or at any other failure, the image's place
+  says it is unavailable; pressing it tries again, in the viewer.
+- A failed call draws none.
+
 ### Saving a file or an artifact
 
 A file is stored against a **turn**: `saveFile(jobUuid, file, options)` — the
@@ -1493,8 +1547,8 @@ own uploads are neither.
 - **Indexing.** Every job carries `block_languages` — the languages of the
   merged `config.markdown.blockRenderers` the platform takes
   (`^[a-z][a-z0-9_-]{0,31}$`, each once, sorted, at most 16; left out with
-  none). When the turn ends, the platform indexes those fences of its answer,
-  sub-agents' included. `GatewayStreamClient.setBlockLanguages(languages)` and
+  none). When the turn ends, the platform indexes those fences of its answer.
+  `GatewayStreamClient.setBlockLanguages(languages)` and
   `getBlockLanguages()` (the provider calls the first; a host rarely needs
   them), or `blockLanguages` in its config.
 - **The link.** A block is known by `(turn job, blockKey)`. A block's Save
@@ -1509,9 +1563,7 @@ own uploads are neither.
   `chat.files.changed` and twice shortly after a turn ends (1.5 s and 5 s),
   when the platform has indexed it. A block of the turn under way opens with
   `streaming: true` and a `getMessageSource` that reads its message as it
-  grows, until the turn ends. A reloaded handoff child's answer belongs to the
-  turn that handed over (`MessageProps.jobUuid`, as live), so its blocks are
-  one row with the platform's. Picking another conversation (the inline
+  grows, until the turn ends. Picking another conversation (the inline
   sidebar stays usable beside the panel) shows that one's list, never the
   previous one's. A block of a language with no renderer on
   this page is a row with its language that opens nothing; "Show in chat" is
@@ -1550,7 +1602,15 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 | `GET artifacts?limit&offset&q&kind` | `listArtifacts` (saved artifacts only); answers `data.artifacts.{items, pagination}`. |
 | `GET artifacts/{uuid}` | `getArtifact`, with `spec`. |
 | `DELETE artifacts/{uuid}` | Deleting an artifact (204). |
-| `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews and downloads. |
+| `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews, downloads, and the images of a call. |
+
+And under `{storageApiUrl}/api/v1/projects`, for [projects](#projects-chats-that-belong-together)
+(since 6.0, platform ADR-026):
+
+| Call | Used for |
+| --- | --- |
+| `GET {project}/files`, `POST {project}/files` — multipart `file` | `listProjectFiles`, `addProjectFile`; answer `data.files` and `data.file`. 409 when the project is full. |
+| `GET {project}/files/{file}`, `DELETE {project}/files/{file}` | Previews and downloads, a call's file from the project included; `removeProjectFile` (204). |
 
 ## A running turn in another tab
 
@@ -1605,7 +1665,8 @@ conversation draws it as it stood live:
 | The history has | The transcript shows |
 | --- | --- |
 | A `waiting` call, whatever it waits for | Its row, in progress. *In 5.1 and earlier it was drawn as failed.* |
-| A call held for an approval: a `waiting` step and a `pending_approvals` entry, joined by `waiting_ref` | The approval card once, where the step stands, in a sub-agent's block too. |
+| A call held for an approval: a `waiting` step and a `pending_approvals` entry, joined by `waiting_ref` | The approval card once, where the step stands. |
+| A `waiting` call to a [session](#sessions-work-done-in-another-chat) | The session's row. |
 | A check-in, which has no step | Its card, after the steps. |
 | A `waiting` call of a turn that is over | Its row, failed: nothing will answer it any more. |
 | An unanswered questionnaire of the last turn | Its row, and the form, for as long as it waits. |
@@ -1634,8 +1695,9 @@ never believed alone. One of these always ends it:
    `staleTurnNotice` and frees the composer. A turn already silent for that long when
    the conversation opens is not followed at all.
 
-A turn that waits on the user, for an approval or a questionnaire's answers, waits
-for as long as they take, and is followed however long ago it stopped.
+A turn that waits on the user, for an approval or a questionnaire's answers, or on a
+session it started, waits for as long as that takes, and is followed however long ago
+it stopped.
 
 ### Limits
 
@@ -1704,12 +1766,15 @@ token:
 | Call | Used for |
 | --- | --- |
 | `POST jobs`, then the job's stream URL, `POST jobs/{id}/stream-token` | Sending a message and streaming the turn; a new stream token when the first expires, or to follow a turn [another tab sent](#a-running-turn-in-another-tab). Every job carries the app's `client_tools`, with or without `agent_id` (since 5.0; *until then a job without an agent carried `host_catalogue=true` instead*); `block_languages` (a JSON array) when the page draws rich blocks; and `invoked_skill` when the user chose a skill (since 5.1: refused `422 SKILL_NOT_AVAILABLE` for one they cannot reach). |
-| `POST jobs/{id}/cancel` | Stop. |
+| `POST jobs/{id}/cancel` | Stop, and a session's *Stop*. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
-| `GET conversations?limit&offset&q&starred` | Recents, Starred and search; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
+| `GET conversations?limit&offset&q&title&starred&project_id` | Recents, Starred and search, and the `@` menu's search by title (`title`, since 6.0) among the open chat's project or, with `project_id=none`, those in none; a project's chats; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
 | `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
-| `PATCH conversations/{id}` `{ starred }` or `{ title }` | Starring and renaming. |
+| `PATCH conversations/{id}` `{ starred }`, `{ title }`, `{ hidden: false }` or `{ project_id }` | Starring and renaming; *Keep in chats* and *Move to project* (since 6.0). |
+| `GET`, `POST projects`; `GET`, `PATCH`, `DELETE projects/{id}` | [Projects](#projects-chats-that-belong-together) (since 6.0). `POST jobs` carries `project_id` in one. |
+| `GET conversations/{id}/sessions` | What a conversation's [sessions](#sessions-work-done-in-another-chat) are doing, for their rows, and its newest turns (since 6.0). |
+| `POST session-suggestions/{step}/start` | *Start session* on a suggestion (since 6.0). |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
 | `GET`, `POST standing-context`; `PATCH`, `DELETE standing-context/{id}` | "Memory & instructions" (since 4.4): the user's own entries and their organisation's in force; `PATCH` takes `{ body?, expires_on?, status? }`, `expires_on: null` clearing the end date. Not called with a `standingContext` adapter (5.1). |
 | `DELETE conversations/{id}` | Deleting (204). |
@@ -1740,6 +1805,8 @@ which supplies the design tokens and theme without the frame:
 | `CreditNotice` | `id`, `className` — the composer's credit notice, drawn while `creditAlert` is set; `Composer` already has it (since 4.3) |
 | `ConversationFilesPanel` | none — draws itself while the panel is open, covering its nearest positioned ancestor (`ChatContainer` puts it over the chat column) |
 | `ArtifactsPanel` | none — the Artifacts view, drawn while `isArtifactsPanelOpen`, filling the element it is rendered in (see below) |
+| `ProjectsPanel` | none — the Projects view, drawn while `projectsView` is set, placed as `ArtifactsPanel` is (since 6.0) |
+| `MoveToProjectDialog` | none — draws itself while `movingConversation` is set, covering its nearest positioned ancestor (since 6.0) |
 | `MarkdownContent` | `content`, `streaming`, `turnInFlight`, `messageId`, `jobUuid`, `conversationId`, `getMessageSource` — the transcript's markdown, with the host's blocks; wrap it in `.cb-markdown-content` for the transcript's typography |
 
 **The Artifacts view in your own layout.** `ChatContainer` draws it in the
@@ -1855,7 +1922,7 @@ ADR-019), so the agent knows from its first step what not to offer.
 - **Small.** At most 30 facts, labels of 64 characters, values of 300, 4 KB in
   all — the gateway refuses more with a 422. Booleans read as yes/no, lists are
   joined. Leave heavy page content to an on-demand tool.
-- **Sub-agents** the turn starts are told the same.
+- **Sessions** the turn starts are told the same.
 - **Phrase a missing permission as a "cannot".** The platform's header for the block
   carries one rule: when a fact says the user cannot do something, the agent does
   not offer or attempt it, even if its own instructions say to, and tells the user
@@ -1893,17 +1960,18 @@ translations: { de: { workingWords: 'Arbeitet…|Überlegt…|Setzt alles zusamm
 ## The activity section
 
 The agent's working between two pieces of its answer is drawn as **one
-collapsible row**. A run of consecutive thinking, tool calls and sub-agent runs —
+collapsible row**. A run of consecutive thinking and tool calls —
 a central-mode turn is often think, search the skills, load one, think, run a
 tool, think — becomes a section, closed by default:
 
 | | Header |
 | --- | --- |
-| While the run goes on | the newest step in words, with a spinner: `Running List Inspections`, `Searching skills… “inspections list”`, the last line of the thought being written, `Checklist Builder is working…` |
+| While the run goes on | the newest step in words, with a spinner: `Running List Inspections`, `Searching skills… “inspections list”`, the last line of the thought being written |
 | Once done | a count of what happened: `Thought 4 times · searched 2 times · loaded a skill · ran List Inspections`, then `· 1 failed` if any step failed |
-| Opened | every step, drawn exactly as on its own (thinking, tool rows with their actions, sub-agent blocks) |
+| Opened | every step, drawn exactly as on its own (thinking, tool rows with their actions) |
 
-- **What ends a run, and stays in view:** the answer's text, an approval waiting
+- **What ends a run, and stays in view:** the answer's text, a
+  [session's row](#sessions-work-done-in-another-chat), an approval waiting
   for the user, an error with its button, a notice. Text the agent writes between
   steps ("Let me check one more thing") splits the working into two sections.
 - **A run of one step** is drawn as that step: a section around one row adds
@@ -1911,6 +1979,8 @@ tool, think — becomes a section, closed by default:
 - **Live** means a step in it is running, or it is the turn's newest item while
   the turn goes on (`isTurnComplete: false`). A thread loaded from history shows
   every section finished.
+- **The files its calls made or show** are drawn under it, always in view: see [The files
+  of a call](#the-files-of-a-call).
 - An action placed on its step (`placement: 'step'`) is inside the section, one
   click away; `'turn'` and `'turn-end'` actions are hoisted to the turn's row as
   before, so a result the user must act on is never hidden.
@@ -1921,8 +1991,7 @@ tool, think — becomes a section, closed by default:
   `activityFileReads`. One call reads
   `activityRanTool` ("ran web_search"), one tool called several times
   `activityRanToolTimes` ("ran web_search 3 times"), several tools
-  `activityRanTools` ("ran 4 tools"); one sub-agent `activityUsedAgent`, several
-  `activityUsedAgents`; failures `activityFailed`.
+  `activityRanTools` ("ran 4 tools"); failures `activityFailed`.
 - Restyle through `.cb-activity` (`.is-running`, `.is-finished`, `.has-failed`),
   `.cb-activity-btn`, `.cb-activity-text`, `.cb-activity-detail` and
   `.cb-activity-items`.
@@ -1930,6 +1999,67 @@ tool, think — becomes a section, closed by default:
   (`single` or `activity`), `summarizeActivity(steps, labels, toolName?, language?)`
   the finished header, `describeLatestActivity(steps, labels, toolName?, language?)`
   the live one as `{ text, detail? }`. Pass `useLabels()` and `useChatLanguage()`.
+
+## Sessions: work done in another chat
+
+Since 6.0 (platform ADR-026). An agent can hand work to another **session**: a chat of
+the same user that the platform starts, with its own turns, tools and credits. The agent
+waits for the session's answer, lets it work in the background while the chat goes on, or
+only suggests it.
+
+**Each call that starts one or writes to one** (`start_session`, `send_message`) is one row,
+live and after a reload: the session's name, what it is doing, and an arrow. A click
+anywhere on it opens the session. What the session did, said and made is not in the chat:
+the agent that asked for it tells the user, and shows them a file with `send_user_file`
+([The files of a call](#the-files-of-a-call)).
+
+| The row says | |
+| --- | --- |
+| Starting…, Working… | |
+| Waiting for its turn | The session is busy with another, and this call's message waits for that to end. |
+| Waiting for you | It needs an approval or an answer, or a session it started does. Open it to give it. |
+| Message sent | Until the first news of what it does with the message. |
+| Done, Failed, Stopped | |
+
+**One that is only suggested** is a question first: its title, the paragraph its task opens
+with, *Do it here* and *Start session*. *Start session* starts it in the background, from the
+call as the platform stored it. *Do it here* sends "Do it here: …" as the user's own
+message. Once the user has written something after it, it is a row as well, which opens the
+question again.
+
+- **Hidden** is how a session starts unless the agent says otherwise: it is not in the
+  list, and only its row opens it. *Keep in chats* on the opened session, or writing in it,
+  puts it there, with "From “…”" under its title.
+- **An opened session** has a bar with the way back to the chat that started it. What it
+  waits for is answered in it, and *Stop* stops it, as in any chat. Its turn begins with
+  what that chat wrote, under "Message from “…”", never drawn as the user's own words
+  (`MessageProps.sessionMessage`). A server's sign-in or questions are not drawn in any chat
+  yet, so *Stop* is the way out of those.
+- **An answer that comes back later** opens a turn of its own, which the platform starts.
+  The chat shows it by itself: the line "Answer from “…”", which opens the session, then the
+  agent's reply. One that runs beside the user's own turn is drawn when that one has ended.
+  Answers that waited until the user wrote went into that turn, and stand above their
+  message once the conversation is read again.
+- **In the agent's text** a session is a link that opens it here:
+  `[Supplier research](#session_<its id>)`, which the platform tells the agent to write.
+- **How the row stays current:** `GET conversations/{id}/sessions`, when such a call appears
+  or settles and when a turn ends, and every 3 s while a session works or an answer is still
+  to come, the chat is open and the tab is visible. The same reply names the conversation's
+  newest turns, which is how a page sees one that no tab sent, and what each session spent,
+  which the usage panel counts. `useChatState(s => s.sessions)` is the list.
+- **A message to another chat of the user** asks first, the first time, and names that chat.
+- **The app's own tools are not offered to a session**: they run in the tab that sent a
+  message, and nobody sent this one from a tab. The agent that started it applies the
+  result with them. In a session the user writes in, their turn has every tool.
+- A turn that waits for a session waits for as long as it takes.
+- A client without `getSessions` still gets the row, from the call alone.
+- Restyle through `.cb-session-card` (`.is-queued`, `.is-starting`, `.is-working`,
+  `.is-waiting`, `.is-done`, `.is-failed`, `.is-stopped`, `.is-suggested`; `.is-link` when it
+  opens something), `.cb-session-suggestion`, `.cb-session-answer`, `.cb-session-message` and
+  `.cb-chat-bar`.
+
+*Until 2026-12-28 the row was a card with the session's tools, credits, files, answer and
+approvals, and buttons to open, stop and keep it. It was never published.*
 
 ## Meta-tool steps
 
@@ -1994,14 +2124,15 @@ the browser runs the call when the model makes it:
   schemas only when one is used. A tool without it is offered from the run's first
   step.
 - **`requires_approval: true`** holds each call for the user's approval in the
-  chat; `run` never sees a refused one. `share_with_sub_agents: true` lets a
-  delegated sub-agent call it too.
+  chat; `run` never sees a refused one.
+- A [session](#sessions-work-done-in-another-chat) the agent starts gets none of them.
 - **The platform's limits**, which refuse the whole job: a description of at most
   8 192 characters, all the definitions together at most 100 000 bytes, and at
   most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
-  the platform keeps for itself (`tool_search`, `load_skill`, `run_sub_agent`, and
-  since 5.2 `read_file`) is left out, with a warning, rather than failing every
-  message.
+  the platform keeps for itself (`tool_search`, `load_skill`, since 5.2 `read_file`,
+  since 5.3 `send_user_file`, and since 6.0 `start_session`, `send_message`,
+  `search_session_transcripts` and `read_session`) is left out, with a warning, rather
+  than failing every message.
 - **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
   the client no longer sends them.
 
@@ -2109,6 +2240,58 @@ skill · name".
 
 Without a `skills` adapter there is no picker, and a typed
 `/name` is sent as text, which the platform also reads.
+
+## Naming another chat: the `@` menu
+
+Since 6.0 (platform ADR-026). An agent can search and read the user's other chats
+(`search_session_transcripts`, `read_session`). With `@` the user says which one they mean.
+
+**The menu.** An `@` typed at the start of a word opens the user's other chats, the latest
+first, and what follows it filters them by title. It is drawn, placed and moved through as the
+[`/` picker](#choosing-a-skill-the--picker) is. The chats the list has are there at once; older
+ones are read from the server after a pause in the typing and come below them, so that no row
+moves. The open chat is left out. Where no title has what is typed there is no menu, and Enter
+sends the message: an `@` in an e-mail address, or one that means something else, is text. A
+space ends it too. Like the `/` picker, it opens while a turn runs as well, for the next message.
+
+**A chosen chat is text.** `@its title` takes the place of what was typed, marked as a chosen
+skill is. Changed by hand, it is text again. A `/name` inside a title runs no skill.
+
+**What is sent** is a link in the message itself, `[@its title](#session_<its id>)`: the one an
+agent writes for a [session](#sessions-work-done-in-another-chat). The platform tells its agents
+what it means, and nothing travels beside the message. In the transcript it is a link that opens
+that chat. A message you send yourself may hold one too.
+
+**Naming a chat lets the agent read it, not write in it**: before its first message to a chat it
+did not start, the user is asked.
+
+**Only chats the agent reaches are offered**: from a chat in a [project](#projects-chats-that-belong-together)
+that project's, and from any other the ones in no project.
+
+`config.composer.mentions: false` turns the menu off. Its words are `sidebarTitle` (its name, for
+a screen reader) and `typeToFilter`, and its icon is `conversation`.
+
+## Projects: chats that belong together
+
+Since 6.0 (platform ADR-026 §8). A user groups chats in a project, and gives them all the same
+instructions and files. `config: { projects: true }` turns it on; without it, or with a client that
+has no `listProjects`, the chat shows nothing of projects.
+
+- **"Projects" in the sidebar** opens the user's projects in the chat's place, as "Artifacts" is:
+  the one in which something happened last first, with a search and *New project*.
+- **A project's page** has *New chat*, its chats, its instructions and its files, side by side where
+  there is room. The files need the provider's `storageApiUrl` and `accessToken`; they are of the
+  types and the size a message takes. Deleting a project, at a second click, keeps its chats.
+- **"Move to project"** in a chat's menu puts it in one, or takes it out.
+- **A chat in a project says so** above its transcript, a new one before its first message too. The
+  name opens the project's page.
+
+What the agent makes of it is the platform's: each turn is told the project's instructions and files
+as they are then, and looks into this project's chats alone.
+
+A host that draws its own reads and writes them with `GatewayStreamClient` (`listProjects`,
+`getProject`, `createProject`, `updateProject`, `deleteProject`), and their files with
+`StorageClient` (`listProjectFiles`, `addProjectFile`, `removeProjectFile`).
 
 ## MCP servers: the `+` menu
 
@@ -2231,18 +2414,18 @@ longer there](#the-apps-tools-and-skills)).
 | --- | --- | --- | --- |
 | `run` | client tools | — | Executes the call. `(input, context) => result` |
 | `preview` | server tools | — | Receives the output. `(output, context) => void` |
-| `definition` | client tools | — | `{ description, input_schema, requires_approval?, share_with_sub_agents?, defer_loading? }`, sent as a `client_tools` entry on every job ([the app's tools](#the-apps-tools-and-skills)). Omit for a backend-registered tool. `defer_loading: true` keeps it out of the model's context until `tool_search` finds it. `share_with_sub_agents: true` lets a delegated sub-agent call it too — share a tool a worker needs to check its own result (a validator), not one that shows the user something; a handoff sub-agent receives every tool regardless |
+| `definition` | client tools | — | `{ description, input_schema, requires_approval?, defer_loading? }`, sent as a `client_tools` entry on every job ([the app's tools](#the-apps-tools-and-skills)). Omit for a backend-registered tool. `defer_loading: true` keeps it out of the model's context until `tool_search` finds it. |
 | `autoRun` | server tools | `true` | `false` makes the preview click-only |
 | `show` | both | `true` | `false` offers no action control |
 | `label` | both | `labels.openPreview` / `labels.openResult` | Button text. Ignored when `render` is given |
 | `render` | both | — | Your own control instead of the built-in button. It gets `{ onAction, payload, result, toolName, label }`: `payload` is what `onAction` passes, `result` the call's parsed result once there is one — so a control for an action that already happened can offer its outcome (open the checklist an import saved) instead of running it again |
-| `placement` | both | `'step'` | `'turn'` hoists the control out of a collapsed sub-agent block; `'turn-end'` also waits for the turn to finish |
+| `placement` | both | `'step'` | `'turn'` hoists the control out of the collapsed activity section; `'turn-end'` also waits for the turn to finish |
 
 **Every call is shown.** A tool called several times in one turn — a retry, a
-fix pass, a second sub-agent run — renders every call, each with its own action
+fix pass — renders every call, each with its own action
 bound to its own `step_uuid`, and the turn-level row offers one control per
 completed result. (Until 4.0, `showLastOnly` — on by default for one slug — hid
-all but the last call and, with it, whole sub-agent runs.) A call reported as
+all but the last call.) A call reported as
 completed whose result is an object with a set top-level `error` is drawn as
 **failed** and offers no action: it is not a result. `settledToolStatus(status,
 output)` is that rule, exported for a host that draws its own rows.
@@ -2266,7 +2449,9 @@ All colour, spacing, radius, shadow and motion values are design tokens
 `.cb-chat-launcher` and `.cb-root` so nothing leaks into the host. The `theme`
 prop sets `data-theme` on those roots; `'system'` sets nothing and follows the OS.
 Only the tokens change per theme, so a component styled from tokens works in
-both.
+both. No component rule asks for `data-theme`, which `'system'` leaves out: the
+few colours that are no token are written for both themes with `light-dark()`,
+which follows the `color-scheme` those roots set.
 
 ### Your brand: `--cb-brand-*`
 
@@ -2280,7 +2465,7 @@ outrank.
 | --- | --- | --- |
 | `--cb-brand-primary` | `#6390f1` | The accent and everything derived from it: the hover, the gradient fill, the strong accent and the focus ring, the tints of every state (hover washes, the chosen conversation, open pills, halos), the soft accent edge, a chart's file tile. |
 | `--cb-brand-primary-hover` | the brand at 89%, toward black | A filled accent control under the pointer (send, launcher, questionnaire submit). |
-| `--cb-brand-gradient` | the brand to itself at 94%, toward black | The accent's gradient fill (launcher, assistant avatar, Save, scroll progress). Any `background-image` value. |
+| `--cb-brand-gradient` | the brand to itself at 94%, toward black | The accent's gradient fill (launcher, Save, scroll progress). Any `background-image` value. |
 | `--cb-brand-on-primary` | `#ffffff` | Text and icons on an accent fill. Set a dark one for a light brand. |
 | `--cb-brand-font-family` | `'Inter', system-ui, -apple-system, sans-serif` | The chat's typeface. |
 
@@ -2424,6 +2609,85 @@ Things to know while linked:
 Publishing: bump `version` in `package.json`, then `npm run release:chatbot` from
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
+
+## Migrating from 5.3 (6.0)
+
+**Not published yet** (2026-12-28). It goes with a platform that has sessions (its
+ADR-026): 5.x draws the call that starts one as a plain tool row, and 6.0 no longer draws
+an older platform's sub-agents.
+
+**What an app must change**
+
+- **A sub-agent's run is no longer drawn inside the turn.** The call that starts one is the
+  [row of a session](#sessions-work-done-in-another-chat).
+- **The assistant's replies have no avatar and no name** (2026-12-28): a reply starts with its
+  text, on the chat's own edge. `MessageProps.senderName` and `labels.assistantName` are what
+  a screen reader says. Gone are `.cb-avatar-container`, `.cb-avatar-assistant`,
+  `.cb-avatar-muted` and `.cb-sender-name`.
+- **`share_with_sub_agents` is gone** from a tool's `definition`; the platform refuses
+  nothing for it and reads nothing from it. A session gets none of the app's tools: a
+  validator an agent needs to check its own work belongs on your MCP server.
+- **Labels gone:** `activityUsedAgent`, `activityUsedAgents`, `activityAgentWorking` (and
+  the 4.1 `activityAgentOne`, `activityAgentOther`), `subAgentName`, `subAgentFailed`,
+  `usageSubAgentContext`, `usageLargestPrompt`, `usageOwnContextNote`,
+  `usageLastPromptNote`. Renamed: `usageSubAgents` is `usageSessions`,
+  `usageSubAgentTree` is `usageTurnLimit`, `usageTreeLimitReached` is
+  `usageTurnLimitReached`. New: the `session*` labels, `approvalMessageTo`,
+  `approvalMessageToChat`, `toolNameStartSession`, `toolNameSendMessage`,
+  `toolNameSearchSessionTranscripts` and `toolNameReadSession`.
+- **An `@` in the message box opens a menu** of the user's other chats
+  ([Naming another chat](#naming-another-chat-the--menu)). Turn it off with
+  `config.composer.mentions: false` where your agents cannot read them.
+- **Reserved tool names:** `start_session`, `send_message`, `search_session_transcripts`,
+  `read_session`. `run_sub_agent` is free again.
+- **Styles gone:** `.cb-step-sub-agent` and every `.cb-sub-agent-*`.
+
+**What a host that reads the data itself must change**
+
+- `MessageStep`: the type `'sub-agent'` is `'session'`, with a `tool-call`'s fields;
+  `agentName` and `subSteps` are gone. `MessageProps`: `embedded` and `subAgentRuns` are
+  gone, `sessionMessage` is new.
+- `ConversationJob`: `sub_agent_jobs`, `triggered_by_job_uuid`, `parent_step_uuid` and
+  `handoff` are gone, as a step's `child_job_uuid`; `session_messages` is new.
+  `ConversationSummary.started_by`, `ConversationDetail.started_by` and `hidden` are new.
+- `BlockRecord.turn_job_uuid` is gone: `job_uuid` is the turn.
+- `ConversationFile.job_uuid` may be `null`: a project's file belongs to no turn, and has
+  `project_uuid`, which is new.
+- The stream has no `sub_agent_started` and no `terminates_stream`: every `end` and
+  `error` ends the turn.
+- `TurnUsageSummary`: `ownRun`, `subAgents` and `subAgentContext` became `ownCredits` and
+  `sessions`. `RunUsage` is gone.
+
+**Added:** `GatewayStreamClient.getSessions`, `startSuggestedSession`, `keepConversation` and
+`cancelJob`; the `sessions` and `openedSession` state, two actions and `conversation.kept`; the
+types `ChatSession`, `ChatSessions`, `SessionMessage`, `ConversationLink`; the icon `openSession`.
+And [projects](#projects-chats-that-belong-together), off until `config.projects`.
+
+**Changed on the way:** the composer's box stays open while a turn runs, so the next message can
+be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
+drawn without drawing the rest again; a stream leaves out what belongs to another turn of the
+conversation; a file over the 10 MB the storage API takes is refused before it is sent, in the
+chat's language (*25 MB until 6.0*); the header's "…" menu opens over the Artifacts and the
+Projects view (*under it until 6.0*); and the light theme is readable throughout. With
+`theme="system"` on a light computer the open chat's title, the start screen's badges and its
+icons had the dark theme's colours, and in every light chat a code block, a refused file's
+message and the labels of a step's details were pale. A code block has one frame, not one a line.
+
+## Migrating from 5.2 (5.3)
+
+**Not published yet** (2026-12-27): npm has 5.2.0, and so does `package.json` until the
+release. Nothing a 5.2 host does has to change, unless it registers a tool named
+`send_user_file`.
+
+- **Added:** the files a tool made, and those the model shows with the platform's
+  `send_user_file`, are drawn under the call, an image as itself. See [The files of a
+  call](#the-files-of-a-call). A host that opened `generate_image`'s result itself, with a
+  `preview` or a client tool, no longer needs to.
+- **Reserved:** `send_user_file` is the platform's own name now: an app's tool of that name is
+  left out with a warning, as the Gateway would refuse every message with it.
+- **Label:** `toolNameSendUserFile`.
+- **Fixed:** in a page that indents every `ul`, the rows of the files panel and the
+  Artifacts view stood in from their heading.
 
 ## Migrating from 5.1 (5.2)
 
@@ -2683,11 +2947,9 @@ bubble is `dir="auto"`, so in a left-to-right chat an Arabic answer keeps
   | `activityRanOne` | `activityRanTool` (a text) |
   | `activityRanRepeated` | `activityRanToolTimes` |
   | `activityRanOther` | `activityRanTools` |
-  | `activityAgentOne` | `activityUsedAgent` (a text) |
-  | `activityAgentOther` | `activityUsedAgents` |
 
   Plural-capable under their own names: `activityFailed`, `filesSavedCount`,
-  `uploadingFiles`, `metaRefused`, `usageSubAgents`, `previewTruncated` — a text
+  `uploadingFiles`, `metaRefused`, `previewTruncated` — a text
   given for one still works as every form.
 - **A host that copied every key of `DEFAULT_LABELS` into `labels`** (4.1's
   suggestion, with English for what its catalogue lacked) now passes English as
@@ -3043,7 +3305,7 @@ in 4.0.
 | `AgentSwitcher`, `AgentSidebar` and their types (`AgentSwitcherProps`, `AgentSidebarProps`, `AgentSidebarItem`) | none — the server picks; a host that still lists agents builds its own from `client.listAgents()` |
 | `config.composer.agentSwitcher`, `config.composer.bottomSection` | none: nothing else sat in that strip or slot |
 | `labels.agentAuto`, `selectAgent`, `switchAgent` | none |
-| The hard-coded "Assistant" over a live reply | `labels.assistantName` |
+| The hard-coded "Assistant" over a live reply | `labels.assistantName` (since 6.0 read out by screen readers, and not drawn) |
 | `agentsLoading` holding the send button and turning a welcome prompt into composer text | none — nothing to wait for; prompts always send |
 | The agent restored from `sessionStorage` (`chatbot-ui.active-session`) | none — not persisted; bind it on each screen's client. A stored value is ignored and removed on the next write |
 | Tool switches stored per agent (`chatbot-ui:enabled-tools:<agent>` / `…:__agentless__`) | one key, `chatbot-ui:enabled-tools`; the agentless selection is read once and carried over |
