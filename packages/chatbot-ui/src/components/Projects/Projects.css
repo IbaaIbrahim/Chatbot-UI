@@ -165,6 +165,8 @@
     align-self: flex-start;
     height: auto;
     min-height: 30px;
+    /* Its question takes two lines in most languages. */
+    padding-block: 4px;
     border-color: transparent;
     color: var(--cb-text-secondary);
     text-align: start;
@@ -184,4 +186,9 @@
     display: inline-flex;
     padding-inline: var(--cb-space-2);
     color: var(--cb-accent-primary);
+}
+
+/* Its tick is no action: it does not wait for the pointer, as a file's icons do in a dialog. */
+:root .cb-project-dialog .cb-file-actions {
+    opacity: 1;
 }

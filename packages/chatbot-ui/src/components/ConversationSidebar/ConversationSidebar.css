@@ -271,6 +271,12 @@
     font-size: 13px;
 }
 
+/* One size for every icon, drawn at 13 to 16px, so that the words line up. */
+.cb-sidebar-row-menu .cb-header-menu-item svg {
+    width: 14px;
+    height: 14px;
+}
+
 .cb-sidebar-row-menu .cb-header-menu-item.is-starred svg {
     color: #f59e0b;
 }
