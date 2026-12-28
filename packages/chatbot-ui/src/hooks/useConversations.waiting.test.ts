@@ -57,7 +57,7 @@ describe('jobsToMessageProps — a waiting call', () => {
         expect(drawn(job([waiting], { status: 'cancelled' }))[0].toolStatus).toBe('failed');
     });
 
-    it('is the card of a session while it waits for one, and stays its card', () => {
+    it('is the row of a session while it waits for one, and stays its row', () => {
         const asked = step({
             status: 'waiting', waiting_for: 'session', tool_slug: 'start_session', dispatch_mode: 'session',
             tool_input: { title: 'Supplier research' },

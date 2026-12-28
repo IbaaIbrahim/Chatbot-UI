@@ -11,7 +11,7 @@ import type { ChatSession, ContextFigures, TreeFigures, UsageFigures } from '../
  * figures (see useStreamChat / useConversations). One source, two views.
  *
  * A turn's cost is everything the user's message caused: the chat's own run, *and*
- * the sessions it started, whose own cost their cards say (`ChatSession`).
+ * the sessions it started, whose own cost their state says (`ChatSession`).
  */
 export interface TurnUsageSummary {
     /** The turn's own run: its steps and tokens. `credits_charged` counts the sessions too. */
@@ -38,7 +38,7 @@ const NO_USAGE: UsageFigures = {
 
 /**
  * One turn's cost. Credits take the counter the orchestrator reports for the
- * whole message when it reported one, because it also counts a session whose card
+ * whole message when it reported one, because it also counts a session whose state
  * this page has not read, and never less than the sum.
  */
 export function turnUsage(message: MessageProps, sessions: readonly ChatSession[] = []): Pick<

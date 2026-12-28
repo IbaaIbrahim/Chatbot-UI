@@ -8,7 +8,7 @@ import { formatLabel } from '../../common/labels';
 import { isFenceClosed, normalizeLineEndings, rendererFor } from '../../common/markdownBlocks';
 import { skillMentions } from '../../common/skills';
 import { remarkTableColumns } from '../../common/tableColumns';
-import { useActiveConversationId, useChatFormat, useMarkdownConfig } from '../../store/hooks';
+import { useActiveConversationId, useChatFormat, useMarkdownConfig, useOptionalChatRuntime } from '../../store/hooks';
 import { MarkdownBlock } from '../MarkdownBlock/MarkdownBlock';
 import { MarkdownTable } from '../MarkdownTable/MarkdownTable';
 
@@ -250,9 +250,26 @@ const Table = ({ node: element, children }: React.ComponentPropsWithoutRef<'tabl
     );
 };
 
+/** How an agent links a session it names (platform ADR-026 §5): `[its title](#session_<its id>)`. */
+const SESSION_LINK = /^#session_([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i;
+
+/** A link. One to a session opens it in the chat (since 6.0). */
+const Link = ({ node, href, children, ...rest }: React.ComponentPropsWithoutRef<'a'> & ExtraProps) => {
+    const actions = useOptionalChatRuntime()?.actions;
+    const sessionId = SESSION_LINK.exec(href ?? '')?.[1];
+    const open = sessionId && actions
+        ? (event: React.MouseEvent) => {
+            event.preventDefault();
+            void actions.selectConversation(sessionId);
+        }
+        : undefined;
+    return <a {...rest} href={href} onClick={open}>{children}</a>;
+};
+
 /** Never recreated — see {@link BlockScopeValue}. */
 const COMPONENTS: Components = {
     pre: Pre,
+    a: Link,
     p: ownDirection('p'),
     ul: ownDirectionList('ul'),
     ol: ownDirectionList('ol'),

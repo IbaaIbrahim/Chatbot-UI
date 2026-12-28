@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { MarkdownContent } from './MarkdownContent';
 import { ChatRoot } from '../ChatRoot/ChatRoot';
+import type { GatewayStreamClient } from '../../api/GatewayStreamClient';
 import { ChatbotProvider } from '../../context/ChatbotContext';
 import { useChatOverrides } from '../../store/hooks';
 import type { BlockAction, BlockRenderer, BlockRenderProps, ChatbotConfig } from '../../common/chatbotConfig';
@@ -568,6 +569,43 @@ describe('MarkdownContent — the theme and direction a block is given', () => {
         ));
         expect(arabic.last().direction).toBe('rtl');
         expect(english.last().direction).toBe('ltr');
+    });
+});
+
+describe('MarkdownContent — a link', () => {
+    const SESSION = '9dfb7c87-bb5d-4bdd-878e-8acd3625b105';
+    /** Whether the browser would go where the link points. */
+    const follow = async (link: HTMLAnchorElement) => {
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+        let isFollowed = false;
+        const last = (event: Event) => {
+            isFollowed = !event.defaultPrevented;
+            event.preventDefault();
+        };
+        window.addEventListener('click', last, { once: true });
+        await act(async () => { link.dispatchEvent(click); });
+        return isFollowed;
+    };
+    const text = `See [Heart image](#session_${SESSION}) and [the docs](https://docs.test/a).`;
+
+    it('to a session opens it in the chat', async () => {
+        const opened: string[] = [];
+        const client = {
+            getConversationId: () => null, setConversationId: () => {}, startNewConversation: () => {}, sendMessage: async () => {},
+            getConversations: async () => ({ items: [], pagination: { total: 0, page: 1, per_page: 20, pages: 0 } }),
+            getConversationDetail: async (id: string) => { opened.push(id); throw new Error('not in this test'); },
+        } as unknown as GatewayStreamClient;
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const page = render(<ChatbotProvider client={client}><MarkdownContent content={text} /></ChatbotProvider>);
+        const [session, docs] = Array.from(page.querySelectorAll('a'));
+        expect([await follow(session), await follow(docs)]).toEqual([false, true]);
+        expect(opened).toEqual([SESSION]);
+    });
+
+    it('stays a link where there is no chat to open it in', async () => {
+        const [session] = Array.from(render(<MarkdownContent content={text} />).querySelectorAll('a'));
+        expect(session.getAttribute('href')).toBe(`#session_${SESSION}`);
+        expect(await follow(session)).toBe(true);
     });
 });
 

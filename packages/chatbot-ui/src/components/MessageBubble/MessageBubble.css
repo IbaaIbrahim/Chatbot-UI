@@ -18,18 +18,6 @@
     flex-direction: row;
 }
 
-.cb-avatar-assistant {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--cb-radius-full);
-    background: var(--cb-accent-gradient);
-    color: var(--cb-on-accent);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
 .cb-message-content-wrapper {
     display: flex;
     flex-direction: column;
@@ -45,11 +33,18 @@
     min-width: 0;
 }
 
-.cb-sender-name {
-    font-size: var(--cb-text-xs);
-    color: var(--cb-text-tertiary);
-    margin-bottom: var(--cb-space-1);
-    margin-inline-start: var(--cb-space-2);
+/* A reply has one edge: its working and its buttons start where its text does, and only
+   the fill of a hover reaches past it (since 6.0, when the avatar column went). */
+.cb-row-assistant :is(.cb-modern-tool-call, .cb-modern-thinking, .cb-activity) {
+    margin-inline-start: -6px;
+}
+
+.cb-row-assistant .cb-activity-items :is(.cb-modern-tool-call, .cb-modern-thinking) {
+    margin-inline-start: 0;
+}
+
+.cb-row-assistant .cb-message-actions {
+    margin-inline-start: -9px;
 }
 
 .cb-message-bubble {
@@ -82,7 +77,6 @@
     color: var(--cb-text-primary);
     padding-left: 0;
     padding-top: 4px;
-    /* Align text cap-height with avatar */
     font-weight: 400;
     /* Better readability than 300 */
     letter-spacing: 0.01em;
@@ -809,12 +803,6 @@
     white-space: pre-wrap;
     word-break: break-word;
     line-height: 1.5;
-}
-
-/* The legacy render path's avatar, which had a literal #333 — invisible against
-   a light background. */
-.cb-avatar-muted {
-    background: var(--cb-bg-tertiary);
 }
 
 /* --- Direction-aware message layout --------------------------------------

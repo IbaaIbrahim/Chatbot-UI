@@ -652,7 +652,6 @@ describe('the brand (`--cb-brand-*`)', () => {
         const FILLS: Array<[string, string]> = [
             ['ChatContainer/ChatContainer.css', '.cb-launcher-btn'],
             ['Composer/Composer.css', '.cb-send-btn.active'],
-            ['MessageBubble/MessageBubble.css', '.cb-avatar-assistant'],
             ['MessageBubble/MessageBubble.css', '.cb-edit-save'],
             ['Questionnaire/QuestionnaireForm.css', ':root .cb-questionnaire-submit'],
             ['AttachmentViewer/AttachmentViewer.css', '.cb-attachment-viewer-action-btn.primary'],

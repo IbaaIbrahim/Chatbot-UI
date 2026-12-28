@@ -1070,7 +1070,7 @@ export class GatewayStreamClient implements StreamChatClient {
     }
 
     // --- Sessions (platform ADR-026) ---
-    // `getSessions` is what offers a card's state: the provider checks for it.
+    // `getSessions` is what offers a session's state: the provider checks for it.
 
     /** What the sessions a conversation started are doing, one entry for each call that wrote to one. */
     async getSessions(conversationId: string): Promise<ChatSessions> {
@@ -1859,7 +1859,7 @@ export class GatewayStreamClient implements StreamChatClient {
         if (jobId) await this.cancelJob(jobId);
     }
 
-    /** Ask the server to stop one turn, whichever conversation it is in: a session's, from its card. */
+    /** Ask the server to stop one turn, whichever conversation it is in: a session's by its `ChatSession.job_uuid`. */
     async cancelJob(jobId: string): Promise<void> {
         const response = await netFetch(
             `${this.gatewayUrl}/v1/user/jobs/${jobId}/cancel`,

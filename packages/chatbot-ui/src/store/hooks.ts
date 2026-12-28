@@ -220,6 +220,14 @@ export function useSession(stepUuid: string): ChatSession | null {
     return useOptionalSlice(selectSessions)?.find(session => session.step_uuid === stepUuid) ?? null;
 }
 
+const selectCanSend = ({ isThinking, isResuming, pendingQuestions, credits }: Partial<ChatSnapshot>) =>
+    !isThinking && !isResuming && !pendingQuestions && credits?.can_run !== false;
+
+/** Whether the user can send a message now: no turn runs on this page, none asks them something, and they have credits. */
+export function useCanSend(): boolean {
+    return useOptionalSlice(selectCanSend);
+}
+
 /**
  * The storage API client for the signed-in user — list a conversation's files
  * or the user's artifacts, fetch or download one. `null` outside a provider,

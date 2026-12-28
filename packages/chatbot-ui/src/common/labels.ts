@@ -184,9 +184,10 @@ export interface ChatLabels extends DeprecatedLabels {
 
     // Messages
     /**
-     * Who a live reply is from. A reloaded turn shows the name of the agent
-     * that ran it, from the conversation's history; no stream event names the
-     * agent, so the turn in progress shows this instead.
+     * Who a reply is from, as screen readers say it; nothing on the page shows it
+     * (since 6.0). A reloaded turn has the name of the agent that ran it, from the
+     * conversation's history; no stream event names the agent, so the turn in
+     * progress has this instead.
      */
     assistantName: string;
     copy: string;
@@ -276,53 +277,41 @@ export interface ChatLabels extends DeprecatedLabels {
     /** Between the phrases of a finished header. */
     activitySeparator: string;
 
-    // Sessions: a call that works through another chat, drawn as a card, and that
-    // chat when it is opened. Since 6.0.
-    /** The card of a session nobody named. */
+    // Sessions: a call that works through another chat, drawn as a row that opens it, and
+    // that chat when it is opened. Since 6.0.
+    /** The row of a session nobody named. */
     sessionUntitled: string;
     // What the session is doing.
-    /** The agent suggests it; it starts when the user says so. */
+    /** The agent suggests it; it starts when the user says so. Also above the suggestion. */
     sessionSuggested: string;
     /** It is busy with another turn, and this call's message waits for it. */
     sessionQueued: string;
     sessionStarting: string;
     sessionWorking: string;
-    /** The same, while it uses `{tool}`. */
-    sessionUsingTool: string;
     /** It waits for the user. */
     sessionWaiting: string;
-    /** Stop was pressed: it ends once the step it is in does. */
-    sessionStopping: string;
     sessionDone: string;
     sessionFailed: string;
     /** The user stopped it. */
     sessionStopped: string;
     /** Its message went out, before the first news of what it does with it. */
     sessionMessageSent: string;
-    /** One tool it used: `{name}`, `{count}` times. */
-    sessionToolCalls: PluralLabel;
-    // The card's buttons.
-    /** Starts a suggested session. */
+    // What the user can do with a suggested one.
+    /** Starts it. */
     sessionStart: string;
-    sessionOpen: string;
-    sessionStop: string;
-    /** Puts a hidden session in the chat list. Also on the session itself, opened. */
-    sessionKeep: string;
-    sessionShowAnswer: string;
-    sessionHideAnswer: string;
-    /** A button's request that failed. */
+    /** Has the work done in this chat instead. */
+    sessionDoHere: string;
+    /** What that sends, as the user's own message: the suggestion's `{title}`. */
+    sessionDoHereMessage: string;
+    /** It did not start. */
     sessionActionFailed: string;
-    /** Above what a session that this one started waits for: `{title}`. */
-    sessionWaitingUnder: string;
-    /** It waits for the user to sign in to `{server}`, which cannot be done on the card. */
-    sessionNeedsSignIn: string;
-    /** `{server}` asks the user questions, which cannot be answered on the card. */
-    sessionHasQuestions: string;
+    /** On an opened session: puts a hidden one in the chat list. */
+    sessionKeep: string;
     /** Above what another chat wrote, in the session it wrote to: `{title}`. */
     sessionMessageFrom: string;
     /** The same, from a chat without a title. */
     sessionMessageFromChat: string;
-    /** Above the answer of a session this chat had not waited for: `{title}`. */
+    /** The line that says that a session this chat had not waited for answered: `{title}`. */
     sessionAnswerFrom: string;
     /** The same, from a session without a title. */
     sessionAnswerFromSession: string;
@@ -994,28 +983,20 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     activitySeparator: ' · ',
 
     sessionUntitled: 'Session',
-    sessionSuggested: 'Suggested',
+    sessionSuggested: 'Suggested task',
     sessionQueued: 'Waiting for its turn',
     sessionStarting: 'Starting…',
     sessionWorking: 'Working…',
-    sessionUsingTool: 'Working · {tool}',
     sessionWaiting: 'Waiting for you',
-    sessionStopping: 'Stopping…',
     sessionDone: 'Done',
     sessionFailed: 'Failed',
     sessionStopped: 'Stopped',
     sessionMessageSent: 'Message sent',
-    sessionToolCalls: { one: '{name}', other: '{name} ×{count}' },
-    sessionStart: 'Start',
-    sessionOpen: 'Open',
-    sessionStop: 'Stop',
-    sessionKeep: 'Keep in chats',
-    sessionShowAnswer: 'Show answer',
-    sessionHideAnswer: 'Hide answer',
+    sessionStart: 'Start session',
+    sessionDoHere: 'Do it here',
+    sessionDoHereMessage: 'Do it here: {title}',
     sessionActionFailed: "That didn't work. Please try again.",
-    sessionWaitingUnder: 'In “{title}”',
-    sessionNeedsSignIn: 'It needs a sign-in to {server}.',
-    sessionHasQuestions: '{server} has questions for you.',
+    sessionKeep: 'Keep in chats',
     sessionMessageFrom: 'Message from “{title}”',
     sessionMessageFromChat: 'Message from another chat',
     sessionAnswerFrom: 'Answer from “{title}”',

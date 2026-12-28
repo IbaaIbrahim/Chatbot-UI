@@ -35,7 +35,7 @@ import { estimateDirection } from '../../common/direction';
 // package has always exported `Attachment` from.
 export type { Attachment } from '../AttachmentViewer/AttachmentViewer';
 
-/** `session` is a call that works through another session: its card, from the same tool fields as a `tool-call`. */
+/** `session` is a call that works through another session: its row, from the same tool fields as a `tool-call`. */
 export type MessageStepType = 'text' | 'thinking' | 'tool-call' | 'session' | 'confirm-request' | 'error' | 'notice';
 
 /**
@@ -141,7 +141,7 @@ export interface MessageProps {
     /**
      * Who produced this message. Defaults to `labels.assistantName`. Each turn
      * runs as an agent of its own choice, so the label is per message rather
-     * than a constant.
+     * than a constant. Read out by screen readers, not drawn (since 6.0).
      */
     senderName?: string;
     /**
@@ -172,6 +172,8 @@ export interface MessageProps {
      * not, and the chat app passes `false` for it while the run is in flight.
      */
     isTurnComplete?: boolean;
+    /** The user has written since. A session this message suggests then no longer asks for an answer. Since 6.0. */
+    isFollowedByUser?: boolean;
     /**
      * What this turn has cost so far and where its prompt sits against the
      * model's window. Set from the ``usage`` stream event while the run is live
@@ -272,6 +274,13 @@ const AttachmentList: React.FC<{ attachments: Attachment[] }> = ({ attachments }
     </div>
 );
 
+/**
+ * Who a reply is from, for screen readers alone: on the page it stands without a name or
+ * an avatar, and the user's own words are the ones in a balloon.
+ */
+const speakerOf = ({ role, senderName }: MessageProps, labels: ChatLabels) =>
+    (role === 'user' ? {} : { role: 'group', 'aria-label': senderName || labels.assistantName });
+
 const MessageBubbleView: React.FC<MessageProps> = (props) => {
     const { role, steps, shouldAnimate = true } = props;
     const labels = useLabels();
@@ -286,6 +295,7 @@ const MessageBubbleView: React.FC<MessageProps> = (props) => {
     // What a rich block is told as `streaming`: a reference to one of the turn's
     // steps may not have a result yet.
     const turnInFlight = props.isTurnComplete === false;
+    const spokenBy = speakerOf(props, labels);
 
     const [isEditing, setIsEditing] = useState(false);
     const [editText, setEditText] = useState('');
@@ -417,21 +427,12 @@ const MessageBubbleView: React.FC<MessageProps> = (props) => {
             <div
                 ref={bubbleRef}
                 className={`cb-message-row ${role === 'user' ? 'cb-row-user' : 'cb-row-assistant'}`}
+                {...spokenBy}
                 // What the files panel's "Show in chat" falls back to for a
                 // block not drawn.
                 data-message-id={props.id}
             >
-                {role === 'assistant' && (
-                    <div className="cb-avatar-container">
-                        <div className="cb-avatar-assistant">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 0 1 10 10c0 5.524-4.476 10-10 10S2 17.524 2 12 6.476 2 12 2z" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><line x1="9" y1="9" x2="9.01" y2="9" /><line x1="15" y1="9" x2="15.01" y2="9" /></svg>
-                        </div>
-                    </div>
-                )}
-
                 <div className="cb-message-content-wrapper" style={{ width: '100%', position: 'relative' }}>
-                    {role === 'user' ? null : <div className="cb-sender-name cb-bidi" dir="auto">{props.senderName || labels.assistantName}</div>}
-
                     {props.branchPoint && props.branchCount && props.branchCount > 1 && (
                         <BranchNavigator
                             branchCount={props.branchCount}
@@ -530,8 +531,8 @@ const MessageBubbleView: React.FC<MessageProps> = (props) => {
                                         <SessionCard
                                             key={step.id}
                                             step={step}
-                                            toolName={nameTool}
                                             isTurnOver={!turnInFlight}
+                                            isFollowedByUser={props.isFollowedByUser}
                                         />
                                     );
                                 }
@@ -1389,11 +1390,6 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
     if (toolInvocation) {
         return (
             <div className="cb-message-row cb-row-assistant" style={{ marginBottom: '8px' }}>
-                <div className="cb-avatar-container">
-                    <div className="cb-avatar-assistant cb-avatar-muted">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></svg>
-                    </div>
-                </div>
                 <div className="cb-message-content-wrapper">
                     <ToolInvocation
                         // The slug, not its display name: ToolInvocation resolves
@@ -1411,18 +1407,8 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
     }
 
     return (
-        <div ref={legacyBubbleRef} className={`cb-message-row ${role === 'user' ? 'cb-row-user' : 'cb-row-assistant'}`} data-message-id={props.id}>
-            {role === 'assistant' && (
-                <div className="cb-avatar-container">
-                    <div className="cb-avatar-assistant">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 0 1 10 10c0 5.524-4.476 10-10 10S2 17.524 2 12 6.476 2 12 2z" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><line x1="9" y1="9" x2="9.01" y2="9" /><line x1="15" y1="9" x2="15.01" y2="9" /></svg>
-                    </div>
-                </div>
-            )}
-
+        <div ref={legacyBubbleRef} className={`cb-message-row ${role === 'user' ? 'cb-row-user' : 'cb-row-assistant'}`} data-message-id={props.id} {...speakerOf(props, labels)}>
             <div className="cb-message-content-wrapper" style={{ position: 'relative' }}>
-                {role === 'user' ? null : <div className="cb-sender-name cb-bidi" dir="auto">{props.senderName || labels.assistantName}</div>}
-
                 {props.branchPoint && props.branchCount && props.branchCount > 1 && (
                     <BranchNavigator
                         branchCount={props.branchCount}

@@ -254,7 +254,6 @@ export type {
     ChatSession,
     ChatSessions,
     SessionMessage,
-    SessionWaiting,
     ConversationJob,
     ConversationStep,
     ConversationListResponse,

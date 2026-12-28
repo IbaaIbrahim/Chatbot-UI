@@ -65,7 +65,7 @@ describe('groupActivity', () => {
         expect(groupActivity(steps).map(item => item.type)).toEqual(['activity', 'single', 'activity']);
     });
 
-    it("leaves a session's card in view, between the sections around it", () => {
+    it("leaves a session's row in view, between the sections around it", () => {
         const session: MessageStep = { id: 's', type: 'session', toolSlug: 'start_session', toolStatus: 'running' };
 
         expect(groupActivity([thought(), call('a'), session, call('b')]).map(item => item.type))

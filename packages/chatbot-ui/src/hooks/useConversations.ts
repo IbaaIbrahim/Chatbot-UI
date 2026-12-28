@@ -86,7 +86,7 @@ function mapSteps(job: ConversationJob, labels: ChatLabels, language?: string): 
             if (isLegacyHostRequest(step.tool_slug)) continue;
             messageSteps.push({
                 id: step.uuid,
-                // A call that works through another session is a card of its own.
+                // A call that works through another session is a row of its own.
                 type: step.dispatch_mode === 'session' ? 'session' : 'tool-call',
                 // The platform's name, as recorded: the name shown is worked
                 // out from the slug when the row is drawn — the host's `tools`
@@ -370,8 +370,8 @@ export function jobsToMessageProps(
             timestamp: startedAt && !Number.isNaN(startedAt.getTime()) ? startedAt : undefined,
             steps,
             // The agent that ran this job, when the history names one. No
-            // stream event names the agent, so a live turn has no sender and
-            // shows `labels.assistantName` until the thread is reloaded.
+            // stream event names the agent, so a live turn has no sender and is
+            // read out as `labels.assistantName` until the thread is reloaded.
             senderName: job.agent?.name,
             usage,
             context,
