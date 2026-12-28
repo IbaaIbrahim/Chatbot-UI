@@ -867,7 +867,7 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameLoadSkill: string;
     /** `read_file`. Since 5.2. */
     toolNameReadFile: string;
-    /** `send_user_file`. Since 5.3. */
+    /** `send_user_file`. Since 6.0. */
     toolNameSendUserFile: string;
     /** `start_session`. Since 6.0. */
     toolNameStartSession: string;
