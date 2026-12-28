@@ -87,7 +87,7 @@ const useIsomorphicLayoutEffect = typeof window === 'undefined' ? React.useEffec
  * Read after every commit, before paint, so the first frame is already
  * placed for the page's direction and a host that re-renders the chat after
  * switching language is followed at once. A `dir` attribute changed anywhere
- * in the document — Flowdit sets it on `<html>` — is followed without a
+ * in the document — many hosts set it on `<html>` — is followed without a
  * render. A direction a host switches through a stylesheet class alone is
  * picked up on the chat's next render.
  *

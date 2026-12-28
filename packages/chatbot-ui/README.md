@@ -34,8 +34,7 @@ changes — not on every streamed token.
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
 - [Developing against a linked host](#developing-against-a-linked-host)
-- [Migrating from 5.3 (6.0)](#migrating-from-53-60)
-- [Migrating from 5.2 (5.3)](#migrating-from-52-53)
+- [Migrating from 5.2 (6.0)](#migrating-from-52-60)
 - [Migrating from 5.1 (5.2)](#migrating-from-51-52)
 - [Migrating from 5.0 (5.1)](#migrating-from-50-51)
 - [Migrating from 4.6 (5.0)](#migrating-from-46-50)
@@ -885,7 +884,8 @@ the viewer (`editSend`, `closeWithShortcut`, `previousPage`,
 `nextPage`, `blockFailedReason`); what the chat writes into a turn
 (`stoppedNotice`, `staleTurnNotice`, `continuePrompt`, `checkInTitle`, `checkInBody`, `checkInBodyWithCredits`,
 `checkInRecorded`, `approvalInApp`, `approvalOnServer`, `approvalInAppWith`,
-`approvalOnServerWith`, `errorGeneric`, `creditsStopped`, `creditsStoppedProvider`,
+`approvalOnServerWith`, `approvalMessageTo` and `approvalMessageToChat` (6.0),
+`errorGeneric`, `creditsStopped`, `creditsStoppedProvider`,
 `turnNotFinished` (5.2), `errorTryAgain`, `errorGatewayUnreachable`,
 `errorRateLimited`, `errorServiceUnavailable`, `errorRequestRefused`,
 `errorStreamLost`, `errorStreamFailed`, `errorNoStream`, `errorNoStreamBody`,
@@ -1447,7 +1447,7 @@ to keep:
 
 ### The files of a call
 
-Since 5.3. A platform tool's result may name files for the user, and the chat draws them
+Since 6.0. A platform tool's result may name files for the user, and the chat draws them
 under the call, live and after a reload: an image as itself, several as tiles, any other
 file as its row with its download. Either opens in the viewer.
 
@@ -2058,9 +2058,6 @@ question again.
   opens something), `.cb-session-suggestion`, `.cb-session-answer`, `.cb-session-message` and
   `.cb-chat-bar`.
 
-*Until 2026-12-28 the row was a card with the session's tools, credits, files, answer and
-approvals, and buttons to open, stop and keep it. It was never published.*
-
 ## Meta-tool steps
 
 A run finds the deferred tools it needs with `tool_search`, loads skills with
@@ -2130,7 +2127,7 @@ the browser runs the call when the model makes it:
   8 192 characters, all the definitions together at most 100 000 bytes, and at
   most 32 tools (the Gateway's `MAX_CLIENT_TOOLS_PER_JOB`). A tool under a name
   the platform keeps for itself (`tool_search`, `load_skill`, since 5.2 `read_file`,
-  since 5.3 `send_user_file`, and since 6.0 `start_session`, `send_message`,
+  and since 6.0 `send_user_file`, `start_session`, `send_message`,
   `search_session_transcripts` and `read_session`) is left out, with a warning, rather
   than failing every message.
 - **A tool's `skills` and `loads_with`** are gone: the platform ignores them, and
@@ -2610,88 +2607,98 @@ Publishing: bump `version` in `package.json`, then `npm run release:chatbot` fro
 `frontend/` (build and publish). Bump the host's dependency only after the publish;
 before it, `yarn install` in the host fails to resolve the version.
 
-## Migrating from 5.3 (6.0)
+## Migrating from 5.2 (6.0)
 
-**Not published yet** (2026-12-28). It goes with a platform that has sessions (its
-ADR-026): 5.x draws the call that starts one as a plain tool row, and 6.0 no longer draws
-an older platform's sub-agents.
+6.0 goes with a platform that has sessions (its ADR-026), so move to both together: 5.x draws
+the call that starts one as a plain tool row, and 6.0 no longer draws an older platform's
+sub-agents.
 
 **What an app must change**
 
 - **A sub-agent's run is no longer drawn inside the turn.** The call that starts one is the
   [row of a session](#sessions-work-done-in-another-chat).
-- **The assistant's replies have no avatar and no name** (2026-12-28): a reply starts with its
-  text, on the chat's own edge. `MessageProps.senderName` and `labels.assistantName` are what
-  a screen reader says. Gone are `.cb-avatar-container`, `.cb-avatar-assistant`,
-  `.cb-avatar-muted` and `.cb-sender-name`.
+- **The assistant's replies have no avatar and no name:** a reply starts with its text, on the
+  chat's own edge. `MessageProps.senderName` and `labels.assistantName` are what a screen
+  reader says. Gone are `.cb-avatar-container`, `.cb-avatar-assistant`, `.cb-avatar-muted` and
+  `.cb-sender-name`.
 - **`share_with_sub_agents` is gone** from a tool's `definition`; the platform refuses
   nothing for it and reads nothing from it. A session gets none of the app's tools: a
   validator an agent needs to check its own work belongs on your MCP server.
-- **Labels gone:** `activityUsedAgent`, `activityUsedAgents`, `activityAgentWorking` (and
-  the 4.1 `activityAgentOne`, `activityAgentOther`), `subAgentName`, `subAgentFailed`,
-  `usageSubAgentContext`, `usageLargestPrompt`, `usageOwnContextNote`,
-  `usageLastPromptNote`. Renamed: `usageSubAgents` is `usageSessions`,
-  `usageSubAgentTree` is `usageTurnLimit`, `usageTreeLimitReached` is
-  `usageTurnLimitReached`. New: the `session*` labels, `approvalMessageTo`,
-  `approvalMessageToChat`, `toolNameStartSession`, `toolNameSendMessage`,
-  `toolNameSearchSessionTranscripts` and `toolNameReadSession`.
+- **Reserved tool names:** `send_user_file`, `start_session`, `send_message`,
+  `search_session_transcripts` and `read_session`. An app's tool of one of these names is left
+  out with a warning, as the Gateway would refuse every message with it. `run_sub_agent` is
+  free again.
 - **An `@` in the message box opens a menu** of the user's other chats
   ([Naming another chat](#naming-another-chat-the--menu)). Turn it off with
   `config.composer.mentions: false` where your agents cannot read them.
-- **Reserved tool names:** `start_session`, `send_message`, `search_session_transcripts`,
-  `read_session`. `run_sub_agent` is free again.
+- **67 new labels to translate**, in English until they are. [Labels](#labels) names them,
+  marked 6.0, and the tools' own names are `toolNameSendUserFile`, `toolNameStartSession`,
+  `toolNameSendMessage`, `toolNameSearchSessionTranscripts` and `toolNameReadSession`. The 35
+  of projects are drawn only once those are on.
+- **Labels gone:** `activityUsedAgent`, `activityUsedAgents`, `activityAgentWorking` (and
+  the 4.1 `activityAgentOne`, `activityAgentOther`), `subAgentName`, `subAgentFailed`,
+  `usageSubAgentContext`, `usageLargestPrompt`, `usageOwnContextNote` and
+  `usageLastPromptNote`. **Renamed:** `usageSubAgents` is `usageSessions`,
+  `usageSubAgentTree` is `usageTurnLimit`, and `usageTreeLimitReached` is
+  `usageTurnLimitReached`.
 - **Styles gone:** `.cb-step-sub-agent` and every `.cb-sub-agent-*`.
 
 **What a host that reads the data itself must change**
 
 - `MessageStep`: the type `'sub-agent'` is `'session'`, with a `tool-call`'s fields;
   `agentName` and `subSteps` are gone. `MessageProps`: `embedded` and `subAgentRuns` are
-  gone, `sessionMessage` is new.
+  gone, `sessionMessage` and `isFollowedByUser` are new.
 - `ConversationJob`: `sub_agent_jobs`, `triggered_by_job_uuid`, `parent_step_uuid` and
-  `handoff` are gone, as a step's `child_job_uuid`; `session_messages` is new.
-  `ConversationSummary.started_by`, `ConversationDetail.started_by` and `hidden` are new.
+  `handoff` are gone, as a step's `child_job_uuid`; `session_messages` is new. New on
+  `ConversationSummary` and `ConversationDetail`: `started_by` and `project`, and on the
+  second `hidden`.
 - `BlockRecord.turn_job_uuid` is gone: `job_uuid` is the turn.
 - `ConversationFile.job_uuid` may be `null`: a project's file belongs to no turn, and has
   `project_uuid`, which is new.
 - The stream has no `sub_agent_started` and no `terminates_stream`: every `end` and
   `error` ends the turn.
-- `TurnUsageSummary`: `ownRun`, `subAgents` and `subAgentContext` became `ownCredits` and
-  `sessions`. `RunUsage` is gone.
+- `usageSummary` in the chat's state: `ownRun`, `subAgents` and `subAgentContext` became
+  `ownCredits` and `sessions`.
+- `describeApprovalRequest` with labels of your own needs `approvalMessageTo` and
+  `approvalMessageToChat` among them. A held message names its chat in
+  `PendingApproval.to_session`.
 
-**Added:** `GatewayStreamClient.getSessions`, `startSuggestedSession`, `keepConversation` and
-`cancelJob`; the `sessions` and `openedSession` state, two actions and `conversation.kept`; the
-types `ChatSession`, `ChatSessions`, `SessionMessage`, `ConversationLink`; the icon `openSession`.
-And [projects](#projects-chats-that-belong-together), off until `config.projects`.
+**Added.** The tables of state, actions and events mark theirs *Since 6.0*.
 
-**Changed on the way:** the composer's box stays open while a turn runs, so the next message can
-be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
-drawn without drawing the rest again; a stream leaves out what belongs to another turn of the
-conversation; a file over the 10 MB the storage API takes is refused before it is sent, in the
-chat's language (*25 MB until 6.0*); the header's "…" menu opens over the Artifacts and the
-Projects view (*under it until 6.0*); and the light theme is readable throughout. With
-`theme="system"` on a light computer the open chat's title, the start screen's badges and its
-icons had the dark theme's colours, and in every light chat a code block, a refused file's
-message and the labels of a step's details were pale. A code block has one frame, not one a line.
+- [Sessions](#sessions-work-done-in-another-chat): `GatewayStreamClient.getSessions`,
+  `startSuggestedSession`, `keepConversation` and `cancelJob`; the types `ChatSession`,
+  `ChatSessions`, `SessionMessage` and `ConversationLink`; the icon `openSession`.
+- [Naming another chat](#naming-another-chat-the--menu): `title` among the filters of
+  `getConversations`; the icon `conversation`.
+- [Projects](#projects-chats-that-belong-together), off until `config.projects`: beside the
+  methods named there, `GatewayStreamClient.moveConversation` and `setProjectId`, and
+  `StorageClient.projectFileDownloadUrl`; `project` among the filters of `getConversations`;
+  the types `Project`, `ProjectSummary`, `ProjectDraft`, `ProjectListResponse`,
+  `ConversationProject` and `ProjectsView`; the icon `projects`.
+- [The files of a call](#the-files-of-a-call): the files a tool made, and those the model shows
+  with `send_user_file`, are drawn under the call, an image as itself. A host that opened
+  `generate_image`'s result itself, with a `preview` or a client tool, no longer needs to.
 
-## Migrating from 5.2 (5.3)
+**Changed on the way**
 
-**Not published yet** (2026-12-27): npm has 5.2.0, and so does `package.json` until the
-release. Nothing a 5.2 host does has to change, unless it registers a tool named
-`send_user_file`.
-
-- **Added:** the files a tool made, and those the model shows with the platform's
-  `send_user_file`, are drawn under the call, an image as itself. See [The files of a
-  call](#the-files-of-a-call). A host that opened `generate_image`'s result itself, with a
-  `preview` or a client tool, no longer needs to.
-- **Reserved:** `send_user_file` is the platform's own name now: an app's tool of that name is
-  left out with a warning, as the Gateway would refuse every message with it.
-- **Label:** `toolNameSendUserFile`.
-- **Fixed:** in a page that indents every `ul`, the rows of the files panel and the
-  Artifacts view stood in from their heading.
+- The composer's box stays open while a turn runs, so the next message can be written, and
+  *Send* waits for the turn's end.
+- A turn that another tab or the platform added is drawn without drawing the rest again, and
+  a stream leaves out what belongs to another turn of the conversation.
+- A file over the 10 MB the storage API takes is refused before it is sent, in the chat's
+  language (*25 MB until 6.0*).
+- The light theme is readable throughout. With `theme="system"` on a light computer the open
+  chat's title, the start screen's badges and its icons had the dark theme's colours, and in
+  every light chat a code block, a refused file's message and the labels of a step's details
+  were pale. A code block has one frame, not one a line.
+- The header's "…" menu opens over the Artifacts view (*under it until 6.0*).
+- In a page that indents every `ul`, the rows of the files panel and the Artifacts view line
+  up with their heading.
 
 ## Migrating from 5.1 (5.2)
 
-Nothing a 5.1 host does has to change, unless it registers a tool named `read_file`.
+Published 2026-12-27. Nothing a 5.1 host does has to change, unless it registers a tool named
+`read_file`.
 
 - **Added:** a conversation opened while its last turn runs follows that turn to its end,
   in any tab, browser or device of the same user, and gets the conversation's new title
@@ -3313,10 +3320,10 @@ in 4.0.
 | Meta-tool steps drawn as "Ran Search tools", "Ran Load skill" | compact rows — see [Meta-tool steps](#meta-tool-steps); new labels `meta*`, new exports `describeMetaTool`, `isMetaTool`, `META_TOOL_SLUGS` |
 | Consecutive tool calls folded into "Ran N commands" (`.cb-modern-tool-group`, `.cb-modern-group-*`), thinking and meta-tool steps each on a row of their own | one [activity section](#the-activity-section) per run of thinking, tool calls and sub-agents (`.cb-activity*`); new labels `activity*`, new exports `groupActivity`, `summarizeActivity`, `describeLatestActivity` |
 | `showLastOnly` on a tool entry (and its default for `generate_checklist`) | none — every call is shown, each action on its own step; drop the key. A completed call whose result has a top-level `error` is drawn as failed (`settledToolStatus`) |
-| Every `definition` sent as `client_tools` with every job | only when the client is bound to an agent. A central-mode job sends `host_catalogue=true` and the browser answers the platform's host requests — see [Client skills and the host catalogue](#client-skills-and-the-host-catalogue). Needs a platform that supports the host catalogue: an older Gateway ignores the flag, and its central-mode runs would see none of the app's tools |
+| Every `definition` sent as `client_tools` with every job | only when the client is bound to an agent. A central-mode job sends `host_catalogue=true` and the browser answers the platform's host requests (gone in 5.0). Needs a platform that supports the host catalogue: an older Gateway ignores the flag, and its central-mode runs would see none of the app's tools |
 | A `client_tool_call` for a slug with no `run` acked `{ status: 'previewed' }` | answered `{ error: "No handler for '<slug>' is registered in this application right now." }` |
 | A `run` that threw or rejected acked `{ status: 'previewed' }` | answered `{ error: "'<slug>' failed in this application: <message>" }`, with the message cut to 500 characters |
-| Leaving a conversation (switching, or "New chat") stopped reading its turn | still nothing is shown, previewed or run there, but a turn sent with `host_catalogue` keeps one extra connection open, at most three in all, to answer its host requests — see [Client skills and the host catalogue](#client-skills-and-the-host-catalogue) |
+| Leaving a conversation (switching, or "New chat") stopped reading its turn | still nothing is shown, previewed or run there, but a turn sent with `host_catalogue` keeps one extra connection open, at most three in all, to answer its host requests (gone in 5.0) |
 
 `GatewayStreamClient` keeps `agentId`, `setAgentId`, `getAgentId`,
 `listAgents()` and `ChatAgent`.

@@ -4,7 +4,7 @@
  * file's URL, so a file drawn twice is fetched once.
  *
  * Bounded, least recently used first out. Until 2026-10-14 the provider kept
- * every object URL until it unmounted, which in a host like Flowdit is the
+ * every object URL until it unmounted, which in a host that keeps it mounted is the
  * whole session: paging through the Artifacts list (saved charts are PNGs) or
  * opening a conversation with many saved files held every blob in memory. Now
  * the oldest entries are revoked once the cache holds more than
