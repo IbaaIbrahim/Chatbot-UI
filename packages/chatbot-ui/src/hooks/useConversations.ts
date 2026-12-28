@@ -22,6 +22,7 @@ import { creditStopLabel } from '../common/creditStop';
 import { invokedSkillOf } from '../common/skills';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
+import { withNextPage } from './usePages';
 
 function extractTextFromContentBlocks(responsePayload: any): string {
     if (!responsePayload || typeof responsePayload !== 'object') return '';
@@ -399,6 +400,7 @@ interface ConversationListClient {
     setConversationStarred?: (id: string, starred: boolean) => Promise<ConversationSummary>;
     renameConversation?: (id: string, title: string) => Promise<ConversationSummary>;
     keepConversation?: (id: string) => Promise<ConversationSummary>;
+    moveConversation?: (id: string, projectUuid: string | null) => Promise<ConversationSummary>;
     deleteConversation?: (id: string) => Promise<void>;
 }
 
@@ -458,7 +460,8 @@ export function withNewestPage(
     const isSame = next.length === shown.length && next.every((summary, index) => {
         const before = shown[index];
         return before.uuid === summary.uuid && before.title === summary.title
-            && before.updated_at === summary.updated_at && before.starred_at === summary.starred_at;
+            && before.updated_at === summary.updated_at && before.starred_at === summary.starred_at
+            && before.project?.uuid === summary.project?.uuid;
     });
     return isSame ? shown : next;
 }
@@ -514,8 +517,16 @@ export interface UseConversationsResult {
     keepConversation: (id: string) => Promise<void>;
     /** Searches on the server: titles, what the user wrote, and answers. An empty query ends the search. */
     searchConversations: (query: string) => void;
-    /** The latest conversations whose title holds `title`, read from the server; the list on screen stays as it is. */
-    findConversations: (title: string) => Promise<ConversationSummary[]>;
+    /**
+     * Puts the thread in a project, or with `null` in none, and resolves to it as it is
+     * then; rejects when the server refuses, and then moves nothing.
+     */
+    moveConversation: (id: string, projectUuid: string | null) => Promise<ConversationSummary>;
+    /**
+     * The latest conversations of a project, or of none, whose title holds `title`, read
+     * from the server; the list on screen stays as it is.
+     */
+    findConversations: (title: string, projectUuid: string | null) => Promise<ConversationSummary[]>;
 }
 
 /** What `useConversations` reads when it writes into a loaded thread. */
@@ -593,11 +604,7 @@ export function useConversations(
         const nextOffset = offset + PAGE_SIZE;
         try {
             const resp = await listClient.getConversations(nextOffset, PAGE_SIZE, { starred: false });
-            // A conversation that moved up since the first page was read comes again here.
-            setConversations(prev => {
-                const shown = new Set(prev.map(c => c.uuid));
-                return [...prev, ...resp.items.filter(summary => !isStarred(summary) && !shown.has(summary.uuid))];
-            });
+            setConversations(prev => withNextPage(prev, resp.items.filter(summary => !isStarred(summary))));
             setOffset(nextOffset);
             setTotal(resp.pagination.total);
         } catch (e) {
@@ -732,6 +739,19 @@ export function useConversations(
         placeConversation(await listClient.keepConversation(id), true);
     }, [listClient, placeConversation]);
 
+    const moveConversation = useCallback(async (id: string, projectUuid: string | null) => {
+        if (!listClient?.moveConversation) {
+            throw new Error('This client cannot move conversations.');
+        }
+        const moved = await listClient.moveConversation(id, projectUuid);
+        localChanges.current += 1;
+        const apply = (list: ConversationSummary[]) => list.map(c => (c.uuid === id ? moved : c));
+        setConversations(apply);
+        setStarredConversations(apply);
+        setSearch(prev => ({ ...prev, results: apply(prev.results) }));
+        return moved;
+    }, [listClient]);
+
     const deleteConversation = useCallback(async (id: string) => {
         if (!listClient?.deleteConversation) {
             throw new Error('This client cannot delete conversations.');
@@ -771,9 +791,11 @@ export function useConversations(
             });
     }, [listClient]);
 
-    const findConversations = useCallback(async (title: string): Promise<ConversationSummary[]> => {
+    const findConversations = useCallback(async (
+        title: string, projectUuid: string | null
+    ): Promise<ConversationSummary[]> => {
         if (!listClient) return [];
-        return (await listClient.getConversations(0, PAGE_SIZE, { title })).items;
+        return (await listClient.getConversations(0, PAGE_SIZE, { title, project: projectUuid })).items;
     }, [listClient]);
 
     useEffect(() => {
@@ -800,6 +822,7 @@ export function useConversations(
         setStarred,
         renameConversation,
         keepConversation,
+        moveConversation,
         searchConversations,
         findConversations,
     };

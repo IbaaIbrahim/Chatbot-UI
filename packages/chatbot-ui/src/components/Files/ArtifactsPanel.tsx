@@ -99,7 +99,7 @@ function savedEntryOf(file: ConversationFile, from: ArtifactEntry): ArtifactEntr
         kind: file.artifact_kind ?? from.kind ?? 'file',
         title: file.title ?? from.title ?? file.filename,
         created_at: file.created_at || from.created_at,
-        job_uuid: file.job_uuid,
+        job_uuid: file.job_uuid ?? from.job_uuid,
         conversation_uuid: file.conversation_uuid ?? from.conversation_uuid,
         conversation_title: file.conversation_title ?? from.conversation_title,
         file,

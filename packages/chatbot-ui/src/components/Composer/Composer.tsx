@@ -2,8 +2,8 @@ import React from 'react';
 import './Composer.css';
 import { AttachedFile } from '../../api/types';
 import { netFetch } from '../../common/localNetwork';
-import { formatLabel, type LabelKey } from '../../common/labels';
-import { describeLabelledError } from '../../common/i18n';
+import type { LabelKey } from '../../common/labels';
+import { toUpload, uploadProblemText, type UploadProblem } from '../../common/uploads';
 import { UsageIndicator } from '../UsageIndicator/UsageIndicator';
 import { CreditNotice } from '../CreditNotice/CreditNotice';
 import { ChatPicker } from '../ChatPicker/ChatPicker';
@@ -18,7 +18,6 @@ import type { TextEdit } from '../../common/typedToken';
 import {
     resolveStorageUploadUrl,
     parseUploadedFileResponse,
-    uploadableType,
     UPLOAD_ACCEPT,
 } from '../../common/attachmentUtils';
 import { useChatActions, useChatFormat, useChatRuntime, useChatState, useIcons } from '../../store/hooks';
@@ -52,8 +51,6 @@ export interface ComposerProps {
     className?: string;
 }
 
-const MAX_FILE_SIZE = 25 * 1024 * 1024;
-
 /**
  * The chip's icon. Not `AttachmentViewer`'s `getFileIcon`: importing that
  * module loads react-pdf, which needs `DOMMatrix`, and the composer's tests
@@ -68,15 +65,6 @@ const getFileIcon = (contentType?: string | null): string => {
     return '\u{1F4CE}';
 };
 const MAX_TEXTAREA_HEIGHT_PX = 180;
-
-/**
- * Why an upload did not happen: a label and its values — written when the
- * notice renders, so it follows the chat's language — or the storage API's
- * own reason, as it gave it.
- */
-type UploadError =
-    | { key: LabelKey; values?: Record<string, string | number> }
-    | { text: string };
 
 /**
  * The usage ring, subscribed on its own: the summary is rebuilt as the turn
@@ -138,7 +126,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     attachedFilesRef.current = attachedFiles;
 
     const [uploadingCount, setUploadingCount] = useState(0);
-    const [uploadError, setUploadError] = useState<UploadError | null>(null);
+    const [uploadError, setUploadError] = useState<UploadProblem | null>(null);
     const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const highlightsRef = useRef<HTMLDivElement>(null);
@@ -292,21 +280,12 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const openSkillPicker = () => skillPicker.openAt(textareaRef.current?.selectionEnd ?? input.length);
 
     const uploadFile = useCallback(async (picked: File): Promise<AttachedFile | null> => {
-        const type = uploadableType(picked);
-        if (!type) {
-            setUploadError({ key: 'unsupportedFileType', values: { type: picked.type || picked.name } });
+        const upload = toUpload(picked);
+        if ('problem' in upload) {
+            setUploadError(upload.problem);
             return null;
         }
-        // Sent under the type it was accepted as: a .docx the browser left
-        // untyped reaches the storage API as Word, not octet-stream.
-        const file = type === picked.type
-            ? picked
-            : new File([picked], picked.name, { type, lastModified: picked.lastModified });
-
-        if (file.size > MAX_FILE_SIZE) {
-            setUploadError({ key: 'fileTooLarge', values: { size: file.size, max: MAX_FILE_SIZE } });
-            return null;
-        }
+        const { file } = upload;
 
         if (!storageApiUrl) {
             setUploadError({ key: 'uploadNeedsStorageUrl' });
@@ -459,22 +438,10 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         }
     }, [composerConfig.attachments, handleFileSelect]);
 
-    /** The notice's text, in the language in force now. */
-    const uploadErrorText = (error: UploadError): string => {
-        if ('text' in error) return error.text;
-        if (error.key === 'fileTooLarge') {
-            return formatLabel(labels.fileTooLarge, {
-                size: format.fileSize(Number(error.values?.size ?? 0)),
-                max: format.fileSize(Number(error.values?.max ?? 0)),
-            });
-        }
-        return describeLabelledError({ labelKey: error.key, labelValues: error.values }, labels, format.locale)
-            ?? labels.uploadFailed;
-    };
-
     const showMic = composerConfig.mic && Boolean(composerConfig.onVoiceInput);
     const showFooter = composerConfig.disclaimer || composerConfig.usage;
     const hasNotices = hasFiles || isUploading || Boolean(uploadError);
+    const uploadErrorText = uploadError ? uploadProblemText(uploadError, format) : '';
     // Its own direction, from the words typed: an English question in a
     // right-to-left page starts at the left. With none yet it is the chat's —
     // the placeholder's too.
@@ -552,7 +519,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
 
                             {uploadError && (
                                 <div className="cb-upload-error">
-                                    <span className="cb-bidi" dir={estimateDirection(uploadErrorText(uploadError))}>{uploadErrorText(uploadError)}</span>
+                                    <span className="cb-bidi" dir={estimateDirection(uploadErrorText)}>{uploadErrorText}</span>
                                     <button
                                         type="button"
                                         className="cb-error-dismiss"

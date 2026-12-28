@@ -4,6 +4,9 @@ import {
     ConversationListFilters,
     ConversationListResponse,
     ConversationSummary,
+    Project,
+    ProjectDraft,
+    ProjectListResponse,
     StandingEntry,
     StandingEntryChanges,
     StandingEntryDraft,
@@ -95,6 +98,7 @@ export class ConversationClient {
         if (filters.query?.trim()) params.set('q', filters.query.trim());
         if (filters.title?.trim()) params.set('title', filters.title.trim());
         if (filters.starred !== undefined) params.set('starred', String(filters.starred));
+        if (filters.project !== undefined) params.set('project_id', filters.project ?? 'none');
         const qs = params.toString();
         const data = await this._request<{ conversations: ConversationListResponse }>(
             `/v1/user/conversations${qs ? '?' + qs : ''}`
@@ -155,6 +159,48 @@ export class ConversationClient {
             { method: 'PATCH', body: { hidden: false } }
         );
         return data.conversation;
+    }
+
+    // --- Projects (ADR-026 §8) ---
+
+    /** Put a conversation in a project, or with `null` in none; resolves to its summary. */
+    async moveConversation(id: string, projectUuid: string | null): Promise<ConversationSummary> {
+        const data = await this._request<{ conversation: ConversationSummary }>(
+            `/v1/user/conversations/${id}`,
+            { method: 'PATCH', body: { project_id: projectUuid } }
+        );
+        return data.conversation;
+    }
+
+    /** The user's projects, the last one something happened in first. */
+    async listProjects(offset: number, limit: number): Promise<ProjectListResponse> {
+        const data = await this._request<{ projects: ProjectListResponse }>(
+            `/v1/user/projects?offset=${offset}&limit=${limit}`
+        );
+        return data.projects;
+    }
+
+    async getProject(uuid: string): Promise<Project> {
+        const data = await this._request<{ project: Project }>(`/v1/user/projects/${uuid}`);
+        return data.project;
+    }
+
+    async createProject(draft: ProjectDraft): Promise<Project> {
+        const data = await this._request<{ project: Project }>('/v1/user/projects', { method: 'POST', body: draft });
+        return data.project;
+    }
+
+    async updateProject(uuid: string, changes: Partial<ProjectDraft>): Promise<Project> {
+        const data = await this._request<{ project: Project }>(`/v1/user/projects/${uuid}`, {
+            method: 'PATCH',
+            body: changes,
+        });
+        return data.project;
+    }
+
+    /** Removes the project with its instructions and files. Its chats stay, in no project. */
+    async deleteProject(uuid: string): Promise<void> {
+        await this._request<unknown>(`/v1/user/projects/${uuid}`, { method: 'DELETE' });
     }
 
     // --- Standing context (ADR-021): what every conversation of the user is told ---

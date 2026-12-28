@@ -73,6 +73,8 @@ export interface ChatIcons {
     files: React.ReactNode;
     /** The sidebar's "Artifacts" entry. */
     artifacts: React.ReactNode;
+    /** A project, wherever one is named, and the sidebar's "Projects" entry. Since 6.0. */
+    projects: React.ReactNode;
     download: React.ReactNode;
     /** "Expand", on a rich block and a table. */
     expand: React.ReactNode;
@@ -385,6 +387,14 @@ export const DEFAULT_ICONS: ChatIcons = {
             <path d="m12 2 9 5-9 5-9-5 9-5z" />
             <path d="m3 12 9 5 9-5" />
             <path d="m3 17 9 5 9-5" />
+        </svg>
+    ),
+    // An archive box, not a folder: a folder is the conversation's files.
+    projects: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke}>
+            <rect x="3" y="4" width="18" height="5" rx="1.5" />
+            <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" />
+            <path d="M10 13h4" />
         </svg>
     ),
     download: (

@@ -29,6 +29,7 @@ changes — not on every streamed token.
 - [The app's tools and skills](#the-apps-tools-and-skills)
 - [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
 - [Naming another chat: the `@` menu](#naming-another-chat-the--menu)
+- [Projects: chats that belong together](#projects-chats-that-belong-together)
 - [MCP servers: the `+` menu](#mcp-servers-the--menu)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
@@ -118,6 +119,7 @@ call re-renders on every change unless it is paired with an equality function;
 | `pendingQuestions` | The questions an `ask_user_questions` call is waiting on, or `null`. |
 | `staleClientCall` | The open turn waits on a client tool this page can no longer answer. |
 | `sessions`, `openedSession` | What the sessions the open conversation started are doing (`ChatSession[]`, one for each call), and, when the open conversation is itself one, the chat that started it and whether the list leaves it out (`{ startedBy, hidden }`, else `null`). Since 6.0. See [Sessions](#sessions-work-done-in-another-chat). |
+| `canUseProjects`, `projectsView`, `chatProject`, `movingConversation` | [Projects](#projects-chats-that-belong-together): whether the chat has them; what the "Projects" view shows in place of the chat (`{ projectId }`, the list with `null`), or `null` while the chat shows; the project the open chat is in or a new one will start in (`{ uuid, title }`); and the chat "Move to project" is open for. Since 6.0. |
 | `activeConversationId` | The conversation on screen, or `null` for a new one. |
 | `conversations`, `starredConversations` | Recents (the unstarred ones when starring is supported) and Starred. |
 | `starringSupported` | The Gateway reports `starred_at`, so a star will persist. |
@@ -153,13 +155,17 @@ closure to capture: every call acts on the current state.
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
 | `startSession(stepUuid)`, `keepSession(conversationId)` | Starts the session an agent suggested in a step, and resolves once it is there; puts a hidden session in the chat list. Each rejects when the server refuses. Since 6.0. |
-| `newChat()` | Starts a new conversation (and leaves the Artifacts view for it). |
-| `selectConversation(id)` | Loads a conversation (and leaves the Artifacts view for it); resolves to `false` if it could not. |
+| `openProjects()`, `openProject(id)`, `closeProjects()` | The "Projects" view, in the chat column in place of the transcript and the composer: the list, or one project's page. Since 6.0. |
+| `newProjectChat({ uuid, title })` | Starts a new conversation, which its first message puts in the project. Since 6.0. |
+| `chooseProject(conversation)`, `closeChooseProject()` | The "Move to project" dialog for a conversation of the list. Since 6.0. |
+| `moveConversation(id, projectId)` | Puts a conversation in a project, or with `null` in none; rejects when the server refuses. Since 6.0. |
+| `newChat()` | Starts a new conversation (and leaves the Artifacts or the Projects view for it). |
+| `selectConversation(id)` | Loads a conversation (and leaves the Artifacts or the Projects view for it); resolves to `false` if it could not. |
 | `deleteConversation(id)` | Rejects when the server refuses, and then removes nothing. |
 | `setConversationStarred(id, starred)` | Moves the conversation between Starred and Recents at once, and back if the server refuses. |
 | `renameConversation(id, title)` | Shows the new title at once, and the old one again if the server refuses. A blank title changes nothing. |
 | `searchConversations(query)` | Searches on the server; an empty query ends the search. |
-| `findConversations(title)` | Resolves to the latest conversations whose title holds the text, read from the server; the list on screen stays as it is. Since 6.0. |
+| `findConversations(title)` | Resolves to the latest conversations the open one reaches (those of its project, or those in none) whose title holds the text, read from the server; the list on screen stays as it is. Since 6.0. |
 | `refreshConversations()`, `loadMoreConversations()` | The list. |
 | `copyConversationId()` | Copies the active conversation's id. |
 | `copyConversationLink()` | Copies the provider's `conversationLink` for the active conversation; nothing without one. |
@@ -191,6 +197,7 @@ other handlers.
 | `conversation.renamed` | `{ conversationId, title }` | The server accepted a rename. |
 | `conversation.deleted` | `{ conversationId }` | The server accepted a delete. |
 | `conversation.kept` | `{ conversationId }` | The server put a hidden session in the chat list. Since 6.0. |
+| `conversation.moved` | `{ conversationId, projectId }` | The server put a conversation in a project, or with `null` in none. Since 6.0. |
 | `chat.files.changed` | `{ change: 'saved' \| 'deleted', attachmentUuid, file, conversationId, jobUuid, blockKey, savedFromUuid }` | The server accepted a `saveFile` / `saveArtifact` / `saveGeneratedFile` (`file` is what it stored; `blockKey` names the block an artifact was saved from, `savedFromUuid` the generated file a copy was saved from) or a `deleteArtifact` (`file` is `null`). |
 
 Use `useChatState` to render the current value of something, and `useChatEvent` to
@@ -425,6 +432,7 @@ const config: ChatbotConfig = {
   composer: { mic: true, onVoiceInput: startDictation, usageDetails: false },
   sidebar: { items: [{ id: 'tasks', label: 'Tasks', icon: <Box />, onSelect: openTasks }] },
   markdown: { blockRenderers: BLOCK_RENDERERS },            // fences the host draws; see Rich blocks
+  projects: true,                                           // off by default; see Projects
   greeting: { title: 'Hi {name}, what are we doing today?' },
   suggestions: [...], quickActions: [...], featureCards: [...],
 };
@@ -819,7 +827,16 @@ see [Meta-tool steps](#meta-tool-steps)); the activity section
 `sessionMessageFrom`, `sessionMessageFromChat`, `sessionAnswerFrom`,
 `sessionAnswerFromSession`, `sessionBackTo`,
 `sessionBackToChat`, `sessionStartedFrom` — see
-[Sessions](#sessions-work-done-in-another-chat));
+[Sessions](#sessions-work-done-in-another-chat)); projects, since 6.0 (`projects`,
+`projectsEmpty`, `projectsLoadFailed`, `searchProjects`, `noProjectResults`, `newProject`,
+`openProject`, `backToProjects`, `projectName`, `projectDescription`, `createProject`,
+`editProject`, `projectSaveFailed`, `deleteProject`, `confirmDeleteProject`,
+`projectDeleteFailed`, `projectLoadFailed`, `projectGone`, `projectChats`, `projectNoChats`,
+`projectChatsLoadFailed`, `projectInstructions`, `projectInstructionsHint`,
+`projectAddInstructions`, `projectFiles`, `projectFilesHint`, `projectAddFiles`,
+`projectFilesLoadFailed`, `projectFilesFull`, `projectRemoveFile`, `confirmProjectRemoveFile`,
+`projectRemoveFileFailed`, `moveToProject`, `noProject`, `moveToProjectFailed` — see
+[Projects](#projects-chats-that-belong-together));
 rich blocks (`blockPreparing`, `blockFailed`, `blockShowSource`, `blockExpand`,
 `blockMore`, `blockCopySource`, `blockClose` — see [Rich blocks](#rich-blocks-charts-tables-and-cards-in-an-answer));
 a table (`table`, `tableCopyMarkdown`, `tableMaximizeWidth`, `tableRestoreWidth`, and the
@@ -902,7 +919,7 @@ theme.
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
 `addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
-or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `conversation` (a chat in the `@` menu, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `conversation` (a chat in the `@` menu, 6.0), `projects` (a project, wherever one is named, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1155,8 +1172,9 @@ function AuditScreen() {
 
 ## The conversation sidebar
 
-New chat, then **Artifacts** (with a storage API — see [Conversation files and
-artifacts](#conversation-files-and-artifacts)), then the host's `sidebar.items`,
+New chat, then **Projects** (with `config.projects` — see
+[Projects](#projects-chats-that-belong-together)), then **Artifacts** (with a storage API — see
+[Conversation files and artifacts](#conversation-files-and-artifacts)), then the host's `sidebar.items`,
 then **Starred** and **Recents**, with search over all of them. Selecting from an overlay closes it; the
 fullscreen column on a wide screen stays open.
 
@@ -1586,6 +1604,14 @@ Under `{storageApiUrl}/api/v1/attachments`, with the user's bearer token
 | `DELETE artifacts/{uuid}` | Deleting an artifact (204). |
 | `GET jobs/{job_uuid}/files/{attachment_uuid}` | Previews, downloads, and the images of a call. |
 
+And under `{storageApiUrl}/api/v1/projects`, for [projects](#projects-chats-that-belong-together)
+(since 6.0, platform ADR-026):
+
+| Call | Used for |
+| --- | --- |
+| `GET {project}/files`, `POST {project}/files` — multipart `file` | `listProjectFiles`, `addProjectFile`; answer `data.files` and `data.file`. 409 when the project is full. |
+| `GET {project}/files/{file}`, `DELETE {project}/files/{file}` | Previews and downloads, a call's file from the project included; `removeProjectFile` (204). |
+
 ## A running turn in another tab
 
 A conversation opened while its last turn is still running follows that turn to its
@@ -1743,9 +1769,10 @@ token:
 | `POST jobs/{id}/cancel` | Stop, and a session's *Stop*. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
-| `GET conversations?limit&offset&q&title&starred` | Recents, Starred and search, and the `@` menu's search by title (`title`, since 6.0); with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
+| `GET conversations?limit&offset&q&title&starred&project_id` | Recents, Starred and search, and the `@` menu's search by title (`title`, since 6.0) among the open chat's project or, with `project_id=none`, those in none; a project's chats; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
 | `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
-| `PATCH conversations/{id}` `{ starred }`, `{ title }` or `{ hidden: false }` | Starring and renaming; *Keep in chats* (since 6.0). |
+| `PATCH conversations/{id}` `{ starred }`, `{ title }`, `{ hidden: false }` or `{ project_id }` | Starring and renaming; *Keep in chats* and *Move to project* (since 6.0). |
+| `GET`, `POST projects`; `GET`, `PATCH`, `DELETE projects/{id}` | [Projects](#projects-chats-that-belong-together) (since 6.0). `POST jobs` carries `project_id` in one. |
 | `GET conversations/{id}/sessions` | What a conversation's [sessions](#sessions-work-done-in-another-chat) are doing, for their rows, and its newest turns (since 6.0). |
 | `POST session-suggestions/{step}/start` | *Start session* on a suggestion (since 6.0). |
 | `GET credits` | The "Credit usage" dialog: the user's own allowance, this month's charges, and whether a job can start now. |
@@ -1778,6 +1805,8 @@ which supplies the design tokens and theme without the frame:
 | `CreditNotice` | `id`, `className` — the composer's credit notice, drawn while `creditAlert` is set; `Composer` already has it (since 4.3) |
 | `ConversationFilesPanel` | none — draws itself while the panel is open, covering its nearest positioned ancestor (`ChatContainer` puts it over the chat column) |
 | `ArtifactsPanel` | none — the Artifacts view, drawn while `isArtifactsPanelOpen`, filling the element it is rendered in (see below) |
+| `ProjectsPanel` | none — the Projects view, drawn while `projectsView` is set, placed as `ArtifactsPanel` is (since 6.0) |
+| `MoveToProjectDialog` | none — draws itself while `movingConversation` is set, covering its nearest positioned ancestor (since 6.0) |
 | `MarkdownContent` | `content`, `streaming`, `turnInFlight`, `messageId`, `jobUuid`, `conversationId`, `getMessageSource` — the transcript's markdown, with the host's blocks; wrap it in `.cb-markdown-content` for the transcript's typography |
 
 **The Artifacts view in your own layout.** `ChatContainer` draws it in the
@@ -2027,7 +2056,7 @@ question again.
 - Restyle through `.cb-session-card` (`.is-queued`, `.is-starting`, `.is-working`,
   `.is-waiting`, `.is-done`, `.is-failed`, `.is-stopped`, `.is-suggested`; `.is-link` when it
   opens something), `.cb-session-suggestion`, `.cb-session-answer`, `.cb-session-message` and
-  `.cb-session-bar`.
+  `.cb-chat-bar`.
 
 *Until 2026-12-28 the row was a card with the session's tools, credits, files, answer and
 approvals, and buttons to open, stop and keep it. It was never published.*
@@ -2236,8 +2265,33 @@ that chat. A message you send yourself may hold one too.
 **Naming a chat lets the agent read it, not write in it**: before its first message to a chat it
 did not start, the user is asked.
 
+**Only chats the agent reaches are offered**: from a chat in a [project](#projects-chats-that-belong-together)
+that project's, and from any other the ones in no project.
+
 `config.composer.mentions: false` turns the menu off. Its words are `sidebarTitle` (its name, for
 a screen reader) and `typeToFilter`, and its icon is `conversation`.
+
+## Projects: chats that belong together
+
+Since 6.0 (platform ADR-026 §8). A user groups chats in a project, and gives them all the same
+instructions and files. `config: { projects: true }` turns it on; without it, or with a client that
+has no `listProjects`, the chat shows nothing of projects.
+
+- **"Projects" in the sidebar** opens the user's projects in the chat's place, as "Artifacts" is:
+  the one in which something happened last first, with a search and *New project*.
+- **A project's page** has *New chat*, its chats, its instructions and its files, side by side where
+  there is room. The files need the provider's `storageApiUrl` and `accessToken`; they are of the
+  types and the size a message takes. Deleting a project, at a second click, keeps its chats.
+- **"Move to project"** in a chat's menu puts it in one, or takes it out.
+- **A chat in a project says so** above its transcript, a new one before its first message too. The
+  name opens the project's page.
+
+What the agent makes of it is the platform's: each turn is told the project's instructions and files
+as they are then, and looks into this project's chats alone.
+
+A host that draws its own reads and writes them with `GatewayStreamClient` (`listProjects`,
+`getProject`, `createProject`, `updateProject`, `deleteProject`), and their files with
+`StorageClient` (`listProjectFiles`, `addProjectFile`, `removeProjectFile`).
 
 ## MCP servers: the `+` menu
 
@@ -2556,7 +2610,7 @@ before it, `yarn install` in the host fails to resolve the version.
 
 ## Migrating from 5.3 (6.0)
 
-**Not published yet** (2026-12-27). It goes with a platform that has sessions (its
+**Not published yet** (2026-12-28). It goes with a platform that has sessions (its
 ADR-026): 5.x draws the call that starts one as a plain tool row, and 6.0 no longer draws
 an older platform's sub-agents.
 
@@ -2595,6 +2649,8 @@ an older platform's sub-agents.
   `handoff` are gone, as a step's `child_job_uuid`; `session_messages` is new.
   `ConversationSummary.started_by`, `ConversationDetail.started_by` and `hidden` are new.
 - `BlockRecord.turn_job_uuid` is gone: `job_uuid` is the turn.
+- `ConversationFile.job_uuid` may be `null`: a project's file belongs to no turn, and has
+  `project_uuid`, which is new.
 - The stream has no `sub_agent_started` and no `terminates_stream`: every `end` and
   `error` ends the turn.
 - `TurnUsageSummary`: `ownRun`, `subAgents` and `subAgentContext` became `ownCredits` and
@@ -2603,11 +2659,13 @@ an older platform's sub-agents.
 **Added:** `GatewayStreamClient.getSessions`, `startSuggestedSession`, `keepConversation` and
 `cancelJob`; the `sessions` and `openedSession` state, two actions and `conversation.kept`; the
 types `ChatSession`, `ChatSessions`, `SessionMessage`, `ConversationLink`; the icon `openSession`.
+And [projects](#projects-chats-that-belong-together), off until `config.projects`.
 
 **Changed on the way:** the composer's box stays open while a turn runs, so the next message can
 be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
-drawn without drawing the rest again; and a stream leaves out what belongs to another turn of the
-conversation.
+drawn without drawing the rest again; a stream leaves out what belongs to another turn of the
+conversation; and a file over the 10 MB the storage API takes is refused before it is sent, in the
+chat's language (*25 MB until 6.0*).
 
 ## Migrating from 5.2 (5.3)
 

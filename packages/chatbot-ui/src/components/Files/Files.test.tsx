@@ -1054,7 +1054,7 @@ describe('the Artifacts view, in place of the chat', () => {
 
         const view = stage.querySelector<HTMLElement>(':scope > [role="region"][aria-label="Artifacts"]');
         expect(view).not.toBeNull();
-        expect(stage.classList.contains('is-showing-artifacts')).toBe(true);
+        expect(stage.classList.contains('is-showing-view')).toBe(true);
         // The chat is out of sight and out of reach of assistive technology —
         // still mounted, so the draft is there to come back to.
         expect(chat.getAttribute('aria-hidden')).toBe('true');
@@ -1074,7 +1074,7 @@ describe('the Artifacts view, in place of the chat', () => {
         act(() => button(view!, 'Close')!.click());
         await settle();
         expect(stage.querySelector('[role="region"]')).toBeNull();
-        expect(stage.classList.contains('is-showing-artifacts')).toBe(false);
+        expect(stage.classList.contains('is-showing-view')).toBe(false);
         expect(chat.getAttribute('aria-hidden')).toBeNull();
         expect(composer.value).toBe('A draft about pumps');
         expect(navEntry(page, 'Artifacts').getAttribute('aria-current')).toBeNull();

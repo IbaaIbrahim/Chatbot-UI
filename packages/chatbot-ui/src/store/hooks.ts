@@ -55,6 +55,10 @@ export function useChatState<Selected>(
     return useSyncExternalStoreWithSelector(store.subscribe, store.getState, store.getState, selector, isEqual);
 }
 
+/** Whether a view stands in the chat's place: "Artifacts", or "Projects". For {@link useChatState}. */
+export const isViewShown = (snapshot: ChatSnapshot): boolean =>
+    snapshot.isArtifactsPanelOpen || snapshot.projectsView !== null;
+
 /** Do anything the chat can do — open it, send a message, star a thread — from anywhere under the provider. */
 export function useChatActions(): ChatActions {
     return useChatRuntime().actions;

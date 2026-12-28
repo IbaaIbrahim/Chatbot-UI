@@ -322,6 +322,52 @@ export interface ChatLabels extends DeprecatedLabels {
     /** In the chat list, under a session: the chat that started it, `{title}`. */
     sessionStartedFrom: string;
 
+    // Projects (since 6.0): chats grouped with the instructions and files they share.
+    /** The sidebar's entry, and the title of the view it opens. */
+    projects: string;
+    projectsEmpty: string;
+    projectsLoadFailed: string;
+    searchProjects: string;
+    noProjectResults: string;
+    newProject: string;
+    /** What a project's name does, wherever it is one to press. */
+    openProject: string;
+    /** On a project's page, the way back to the list. */
+    backToProjects: string;
+    projectName: string;
+    projectDescription: string;
+    createProject: string;
+    editProject: string;
+    projectSaveFailed: string;
+    deleteProject: string;
+    /** The same button after one click, asking for the second. */
+    confirmDeleteProject: string;
+    projectDeleteFailed: string;
+    projectLoadFailed: string;
+    /** A project deleted meanwhile, or somebody else's. */
+    projectGone: string;
+    projectChats: string;
+    projectNoChats: string;
+    projectChatsLoadFailed: string;
+    projectInstructions: string;
+    projectInstructionsHint: string;
+    projectAddInstructions: string;
+    projectFiles: string;
+    projectFilesHint: string;
+    projectAddFiles: string;
+    projectFilesLoadFailed: string;
+    /** `{limit}` files are the most a project holds. */
+    projectFilesFull: string;
+    projectRemoveFile: string;
+    /** The same button after one click, asking for the second. */
+    confirmProjectRemoveFile: string;
+    projectRemoveFileFailed: string;
+    /** In a chat's menu, and the title of the dialog it opens. */
+    moveToProject: string;
+    /** In that dialog: takes the chat out of its project. */
+    noProject: string;
+    moveToProjectFailed: string;
+
     // Rich blocks: fences a host draws (`config.markdown.blockRenderers`).
     // `{label}` is the renderer's word for the block ("chart", "table").
     /** The skeleton while the fence streams. */
@@ -1006,6 +1052,42 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     sessionBackTo: 'Back to “{title}”',
     sessionBackToChat: 'Back to the chat',
     sessionStartedFrom: 'From “{title}”',
+
+    projects: 'Projects',
+    projectsEmpty: 'A project keeps chats that belong together, with instructions and files they share.',
+    projectsLoadFailed: "Couldn't load your projects.",
+    searchProjects: 'Search projects',
+    noProjectResults: 'No projects match your search.',
+    newProject: 'New project',
+    openProject: 'Open project',
+    backToProjects: 'All projects',
+    projectName: 'Name',
+    projectDescription: 'Description',
+    createProject: 'Create project',
+    editProject: 'Edit name and description',
+    projectSaveFailed: "Couldn't save the project.",
+    deleteProject: 'Delete project',
+    confirmDeleteProject: 'Its chats stay. Click again to delete',
+    projectDeleteFailed: "Couldn't delete the project.",
+    projectLoadFailed: "Couldn't load the project.",
+    projectGone: 'This project no longer exists.',
+    projectChats: 'Chats',
+    projectNoChats: 'No chats yet.',
+    projectChatsLoadFailed: "Couldn't load the chats.",
+    projectInstructions: 'Instructions',
+    projectInstructionsHint: 'Every chat in this project follows them.',
+    projectAddInstructions: 'Add instructions',
+    projectFiles: 'Files',
+    projectFilesHint: 'Every chat in this project can open them.',
+    projectAddFiles: 'Add files',
+    projectFilesLoadFailed: "Couldn't load the files.",
+    projectFilesFull: 'A project holds at most {limit} files.',
+    projectRemoveFile: 'Remove',
+    confirmProjectRemoveFile: 'Click again to remove',
+    projectRemoveFileFailed: "Couldn't remove the file.",
+    moveToProject: 'Move to project',
+    noProject: 'No project',
+    moveToProjectFailed: "Couldn't move the chat.",
 
     blockPreparing: 'Preparing {label}…',
     blockFailed: "Couldn't display this {label}",

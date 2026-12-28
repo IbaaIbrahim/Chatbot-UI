@@ -1,0 +1,187 @@
+/* Projects (6.0): the view in the chat's place, a project's page, and the dialog that moves a
+ * chat. Rows, headers, buttons and the dialog are the file screens' (Files.css); only what a
+ * project adds is here. */
+
+/* One column, or two where there is room: the chats, and beside them what they share. */
+.cb-project {
+    display: grid;
+    gap: var(--cb-space-6);
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 960px;
+    margin-inline: auto;
+    padding: var(--cb-space-3) var(--cb-space-1);
+}
+
+.cb-project.is-new {
+    max-width: 560px;
+}
+
+/* The view's title takes focus so that it is read out; ringed, it looks like a field. */
+.cb-projects-view .cb-files-title:focus-visible {
+    outline: none;
+}
+
+.cb-project-dialog .cb-files-search {
+    flex: 1 1 auto;
+}
+
+.cb-project-main,
+.cb-project-shared {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-4);
+    min-width: 0;
+}
+
+@container (min-width: 760px) {
+    .cb-project:has(> .cb-project-shared) {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        align-items: start;
+    }
+}
+
+.cb-project-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-2);
+    min-width: 0;
+}
+
+.cb-project-shared .cb-project-section {
+    padding: var(--cb-space-3);
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: var(--cb-radius-lg);
+}
+
+.cb-project-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cb-space-2);
+}
+
+/* `:root` against a host's heading and paragraph rules, as in Files.css. */
+:root .cb-project-section-head h3 {
+    margin: 0;
+    color: var(--cb-text-primary);
+    font-size: var(--cb-text-sm);
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+:root .cb-project-hint,
+:root .cb-project-error,
+:root .cb-project-description,
+:root .cb-project-instructions {
+    margin: 0;
+    color: var(--cb-text-secondary);
+    font-size: var(--cb-text-xs);
+    line-height: 1.5;
+}
+
+:root .cb-project-description,
+:root .cb-project-instructions {
+    font-size: var(--cb-text-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Long instructions scroll in place, so the files stay in reach. */
+:root .cb-project-instructions {
+    max-height: 240px;
+    overflow-y: auto;
+    color: var(--cb-text-primary);
+}
+
+:root .cb-project-error,
+:root .cb-project-hint.is-over {
+    color: var(--cb-status-failed);
+}
+
+.cb-project-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cb-space-2);
+    min-width: 0;
+}
+
+:root .cb-project-form label {
+    margin: 0;
+    color: var(--cb-text-primary);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+:root .cb-project-field {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--cb-space-2);
+    border: 1px solid var(--cb-border-medium);
+    border-radius: var(--cb-radius-md);
+    background-color: var(--cb-bg-primary);
+    color: var(--cb-text-primary);
+    font-family: inherit;
+    font-size: var(--cb-text-sm);
+    line-height: 1.45;
+    resize: vertical;
+}
+
+:root .cb-project-field:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 1px;
+}
+
+.cb-project-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--cb-space-2);
+}
+
+:root .cb-files-text-btn.is-primary {
+    border-color: transparent;
+    background: var(--cb-accent-primary);
+    color: var(--cb-on-accent);
+}
+
+:root .cb-files-text-btn.is-primary:hover:not(:disabled) {
+    background: var(--cb-accent-hover);
+}
+
+:root .cb-files-text-btn:disabled {
+    cursor: default;
+    opacity: var(--cb-dim);
+}
+
+:root .cb-project-new-chat {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+}
+
+/* At the end of the page, in words: what goes with it cannot be brought back. */
+:root .cb-project-delete {
+    align-self: flex-start;
+    height: auto;
+    min-height: 30px;
+    border-color: transparent;
+    color: var(--cb-text-secondary);
+    text-align: start;
+}
+
+:root .cb-project-delete:hover:not(:disabled),
+:root .cb-project-delete.is-confirming {
+    color: var(--cb-status-failed);
+}
+
+:root .cb-project-delete.is-confirming {
+    border-color: currentColor;
+}
+
+/* The project a chat is in already, in the dialog. */
+.cb-project-chosen {
+    display: inline-flex;
+    padding-inline: var(--cb-space-2);
+    color: var(--cb-accent-primary);
+}

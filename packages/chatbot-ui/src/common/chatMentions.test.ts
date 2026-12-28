@@ -30,7 +30,7 @@ describe('the @ being typed', () => {
 describe('the chats offered', () => {
     const atHand = [summary('a', 'Budget 2026', 10), summary('b', 'Travel', 20), summary('c', '', 15)];
     const offered = (query: string, found: ConversationSummary[] = [], openId: string | null = null) => (
-        chatsToOffer({ atHand, found, query, openId, untitled: 'Untitled chat' }).map(chat => chat.title)
+        chatsToOffer({ atHand, found, query, openId, projectId: null, untitled: 'Untitled chat' }).map(chat => chat.title)
     );
 
     it('are the latest first, the open one left out', () => {
@@ -45,7 +45,24 @@ describe('the chats offered', () => {
 
     it('are at most twenty', () => {
         const many = Array.from({ length: 30 }, (_, index) => summary(`m${index}`, `Chat ${index}`, 10));
-        expect(chatsToOffer({ atHand: many, found: [], query: '', openId: null, untitled: '' })).toHaveLength(20);
+        expect(chatsToOffer({
+            atHand: many, found: [], query: '', openId: null, projectId: null, untitled: '',
+        })).toHaveLength(20);
+    });
+
+    it('are those of the open chat\'s project, and of a chat in none the ones in none', () => {
+        const steel = { uuid: 'steel', title: 'Steel' };
+        const chats = [
+            { ...summary('a', 'Offers', 20), project: steel }, { ...summary('b', 'Trip', 21), project: null },
+            { ...summary('c', 'Old offers', 22), project: { uuid: 'copper', title: 'Copper' } },
+        ];
+        const reached = (projectId: string | null) => chatsToOffer({
+            atHand: chats.slice(0, 2), found: chats.slice(1), query: '', openId: null, projectId, untitled: '',
+        }).map(chat => chat.title);
+
+        expect(reached('steel')).toEqual(['Offers']);
+        expect(reached('copper')).toEqual(['Old offers']);
+        expect(reached(null)).toEqual(['Trip']);
     });
 });
 

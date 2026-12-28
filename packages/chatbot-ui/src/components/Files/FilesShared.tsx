@@ -780,6 +780,49 @@ export const DownloadButton: React.FC<{
     );
 };
 
+/** How long a first click on a remove button waits for the second before it lets go. */
+const CONFIRM_REMOVE_MS = 4000;
+
+/** Whether a button's first click is waiting for the second, which does `onConfirmed`; and what a click does. */
+export function useSecondClick(onConfirmed: () => void): [boolean, () => void] {
+    const [isConfirming, setIsConfirming] = useState(false);
+
+    useEffect(() => {
+        if (!isConfirming) return undefined;
+        const timer = window.setTimeout(() => setIsConfirming(false), CONFIRM_REMOVE_MS);
+        return () => window.clearTimeout(timer);
+    }, [isConfirming]);
+
+    return [isConfirming, () => {
+        setIsConfirming(!isConfirming);
+        if (isConfirming) onConfirmed();
+    }];
+}
+
+/** Removes something at the second click: the first turns it into the question. Since 6.0. */
+export const RemoveButton: React.FC<{
+    label: string;
+    confirmLabel: string;
+    /** What it removes, for its accessible name. */
+    item: string;
+    onRemove: () => void;
+}> = ({ label, confirmLabel, item, onRemove }) => {
+    const labels = useLabels();
+    const icons = useIcons();
+    const [isConfirming, click] = useSecondClick(onRemove);
+    return (
+        <button
+            type="button"
+            className={`cb-file-action cb-file-action-danger${isConfirming ? ' is-confirming' : ''}`}
+            aria-label={isConfirming ? confirmLabel : actionOnItem(labels, label, item)}
+            title={isConfirming ? confirmLabel : label}
+            onClick={click}
+        >
+            {isConfirming ? confirmLabel : icons.delete}
+        </button>
+    );
+};
+
 /**
  * The preview, for whichever file was chosen. Closing it puts focus back on
  * the row it was opened from — the viewer is a portal outside the panel, and
