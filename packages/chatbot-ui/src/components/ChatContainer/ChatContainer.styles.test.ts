@@ -416,6 +416,21 @@ describe('MessageBubble.css — an answer is flush at the chat\'s inline start',
     });
 });
 
+describe("a view in the chat's place (Artifacts, Projects)", () => {
+    const layerOf = (css: string, selector: string) => Number(parseRules(css)
+        .filter(rule => rule.selectors.includes(selector))
+        .flatMap(rule => rule.declarations)
+        .filter(({ property }) => property === 'z-index')
+        .pop()?.value);
+
+    // At 11 it covered the header's open menu.
+    it("stands below the header, whose menus hang over it, and above the chat's own column", () => {
+        const view = layerOf(containerCss, '.cb-chat-stage > .cb-artifacts-view');
+        expect(view).toBeLessThan(layerOf(containerCss + read('../ChatHeader/ChatHeader.css'), '.cb-chat-header'));
+        expect(view).toBeGreaterThan(0);
+    });
+});
+
 // --- Nothing else in the chat's frame names a side ---------------------------------
 
 /** A shorthand's values, a function call (`var(…)`, `calc(…)`) counted as one. */

@@ -2664,8 +2664,9 @@ And [projects](#projects-chats-that-belong-together), off until `config.projects
 **Changed on the way:** the composer's box stays open while a turn runs, so the next message can
 be written, and *Send* waits for the turn's end; a turn that another tab or the platform added is
 drawn without drawing the rest again; a stream leaves out what belongs to another turn of the
-conversation; and a file over the 10 MB the storage API takes is refused before it is sent, in the
-chat's language (*25 MB until 6.0*).
+conversation; a file over the 10 MB the storage API takes is refused before it is sent, in the
+chat's language (*25 MB until 6.0*); and the header's "…" menu opens over the Artifacts and the
+Projects view (*under it until 6.0*).
 
 ## Migrating from 5.2 (5.3)
 

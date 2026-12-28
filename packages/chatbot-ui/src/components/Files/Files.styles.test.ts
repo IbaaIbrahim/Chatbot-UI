@@ -109,6 +109,13 @@ describe('Files.css', () => {
         expect(valueOf(':root .cb-files-list', 'padding')).toBe('0');
     });
 
+    it("hides a row's icons in a dialog until it is pointed at, but never the tick of a chat's project", () => {
+        expect(filesCss).toMatch(/\n {4}\.cb-files-panel \.cb-file-actions \{\s*opacity: 0;/);
+        const projectsCss = uncomment(readFileSync(new URL('../Projects/Projects.css', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+        // One class more than the rule above, so that the order of the stylesheets does not matter.
+        expect(projectsCss).toMatch(/\n:root \.cb-project-dialog \.cb-file-actions \{\s*opacity: 1;/);
+    });
+
     it('fades the scrim without moving it; the dialog alone rises', () => {
         expect(valueOf('.cb-files-overlay', 'animation')).toMatch(/^cb-files-scrim-in /);
         const scrimIn = /@keyframes cb-files-scrim-in\s*\{([\s\S]*?)\n\}/.exec(filesCss);
