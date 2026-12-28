@@ -16,6 +16,9 @@
  * for one further in, `invoked_skill` is what runs it. Pure and free of I/O.
  */
 import type { ConversationJob } from '../api/types';
+import { tokenAt, type TextEdit, type TypedToken } from './typedToken';
+
+export type { TextEdit } from './typedToken';
 
 /**
  * One skill the user's chat can reach, as the host's backend lists it. The
@@ -106,14 +109,7 @@ export function filterSkills(skills: readonly ChatSkill[], query: string): ChatS
 }
 
 /** The `/` token being typed: from its `/` to the caret. */
-export interface SlashToken {
-    /** What follows the `/`, up to the caret. */
-    query: string;
-    /** Where the `/` is. */
-    start: number;
-    /** The caret: what is after it is not part of the token. */
-    end: number;
-}
+export type SlashToken = TypedToken;
 
 /**
  * The `/` token the caret is at the end of, or `null`. The `/` must open the
@@ -123,19 +119,10 @@ export interface SlashToken {
  * (`<server>:skill://…`).
  */
 export function slashTokenAt(text: string, caret: number): SlashToken | null {
-    let start = caret;
-    while (start > 0 && !/\s/.test(text.charAt(start - 1))) start -= 1;
-    if (start === caret || text.charAt(start) !== '/') return null;
-    const query = text.slice(start + 1, caret);
-    const slash = query.indexOf('/');
-    if (slash !== -1 && !query.slice(0, slash).includes(':')) return null;
-    return { query, start, end: caret };
-}
-
-/** A text, and where the caret goes in it. */
-export interface TextEdit {
-    text: string;
-    caret: number;
+    const token = tokenAt(text, caret, '/');
+    const slash = token?.query.indexOf('/') ?? -1;
+    if (token && slash !== -1 && !token.query.slice(0, slash).includes(':')) return null;
+    return token;
 }
 
 /**

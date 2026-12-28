@@ -827,6 +827,8 @@ export interface ChatLabels extends DeprecatedLabels {
     toolNameStartSession: string;
     /** `send_message`. Since 6.0. */
     toolNameSendMessage: string;
+    toolNameSearchSessionTranscripts: string;
+    toolNameReadSession: string;
 }
 
 /** The labels by their current names: {@link ChatLabels} without the deprecated ones. */
@@ -1299,6 +1301,8 @@ const ENGLISH_LABELS: ChatLabelTexts = {
     toolNameSendUserFile: 'Show file',
     toolNameStartSession: 'Start session',
     toolNameSendMessage: 'Send message',
+    toolNameSearchSessionTranscripts: 'Search chats',
+    toolNameReadSession: 'Read chat',
 };
 
 /** A label's name. The deprecated 4.1 names ({@link DeprecatedLabelKey}) are not label names. */

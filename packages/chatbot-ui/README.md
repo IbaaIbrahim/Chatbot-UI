@@ -28,6 +28,7 @@ changes — not on every streamed token.
 - [Meta-tool steps](#meta-tool-steps)
 - [The app's tools and skills](#the-apps-tools-and-skills)
 - [Choosing a skill: the `/` picker](#choosing-a-skill-the--picker)
+- [Naming another chat: the `@` menu](#naming-another-chat-the--menu)
 - [MCP servers: the `+` menu](#mcp-servers-the--menu)
 - [The `tools` prop](#the-tools-prop)
 - [Theming](#theming)
@@ -158,6 +159,7 @@ closure to capture: every call acts on the current state.
 | `setConversationStarred(id, starred)` | Moves the conversation between Starred and Recents at once, and back if the server refuses. |
 | `renameConversation(id, title)` | Shows the new title at once, and the old one again if the server refuses. A blank title changes nothing. |
 | `searchConversations(query)` | Searches on the server; an empty query ends the search. |
+| `findConversations(title)` | Resolves to the latest conversations whose title holds the text, read from the server; the list on screen stays as it is. Since 6.0. |
 | `refreshConversations()`, `loadMoreConversations()` | The list. |
 | `copyConversationId()` | Copies the active conversation's id. |
 | `copyConversationLink()` | Copies the provider's `conversationLink` for the active conversation; nothing without one. |
@@ -649,6 +651,7 @@ Its text is the `standing*` labels, plus `edit`, `cancel`, `retry`, `close` and
 | `mic` | `true` | `onVoiceInput` is set — the library records no audio itself. |
 | `onVoiceInput` | — | Called by the mic button. |
 | `creditAlerts` | `true` | The credit notice above the composer, and the send button disabled while the user is out of credits; needs a client that can read the allowance. `false` reads nothing and never disables sending. See [The credit notice](#the-credit-notice-above-the-composer). Since 4.3. |
+| `mentions` | `true` | The menu of the user's other chats at an `@`: see [Naming another chat](#naming-another-chat-the--menu). `false` where the platform gives your agents neither `search_session_transcripts` nor `read_session`, since a chat they cannot read is no use to them. Since 6.0. |
 | `creditWarningThresholds` | `[90]` | Not a control: the percentages of the allowance used at which the notice warns. `[]` warns only once the user is out. Since 4.3. |
 
 **The usage card** (`usageDetails`) reads the platform's per-step usage events,
@@ -899,7 +902,7 @@ theme.
 `rename`, `more`, `share`, `viewFloating`, `viewSidebar`, `viewFullscreen`, `switchView`,
 `check`, `creditUsage`, `copy`, `link`, `close`, `attach`, `tools`, `mic`, `send`, `stop`,
 `addFiles`, `skills`, `mcpServers`, `submenu` and `openSettings` (the `+` menu's entries, and the arrows after an entry that opens a list
-or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
+or the host's settings, drawn pointing right and mirrored right-to-left, 5.1), `openSession` (the arrow of a session's row, drawn and mirrored the same way, 6.0), `conversation` (a chat in the `@` menu, 6.0), `scrollDown`, `files`, `artifacts`, `download`, `expand`, `maximizeWidth`, `restoreWidth` (a table's, 5.1), `openConversation`, `back`
 (an opened artifact's "Back to artifacts", drawn pointing left and mirrored
 right-to-left), and one per artifact kind: `artifactChart`, `artifactTable`, `artifactKpi`, `artifactReport`,
 `artifactFile`; one per plain file's type, in the files lists' rows: `fileImage`, `filePdf`,
@@ -1170,9 +1173,9 @@ left as it is. A host that controls it (`sidebarOpen`) is asked through
   conversations (revision 009, `PATCH /v1/user/conversations/{id}`). On an
   older Gateway, starring could not persist, so it is not offered. A star moves
   the row at once and moves it back if the server refuses.
-- **Search** asks the Gateway (`q`), which matches the stored title and anything
-  the user wrote in the conversation — never what another chat wrote to it, nor
-  a hidden session. It is debounced (250ms). On a Gateway that predates search, the
+- **Search** asks the Gateway (`q`), which matches the stored title, anything
+  the user wrote in the conversation and, since platform ADR-026, the assistant's
+  answers — never what another chat wrote to it, nor a hidden session. It is debounced (250ms). On a Gateway that predates search, the
   results are narrowed to matching titles on the client instead.
 - **Recents** are grouped Today / Yesterday / Previous 7 days / Older and paged
   20 at a time.
@@ -1740,7 +1743,7 @@ token:
 | `POST jobs/{id}/cancel` | Stop, and a session's *Stop*. |
 | `POST tools/jobs/{id}/tool-results`, `tool-approvals` | Answering a client tool call or a host request; approving or denying a held call. |
 | `GET agents` | Only `listAgents()`, for a host that shows agents itself; the chat never calls it. |
-| `GET conversations?limit&offset&q&starred` | Recents, Starred and search; with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
+| `GET conversations?limit&offset&q&title&starred` | Recents, Starred and search, and the `@` menu's search by title (`title`, since 6.0); with `refreshIntervalSeconds`, the newest page again and again. Items carry `starred_at` on a Gateway that supports starring. |
 | `GET conversations/{id}` | Opening a conversation; reading the open one again when the list says it moved; asking whether a followed turn that has gone quiet is over. |
 | `PATCH conversations/{id}` `{ starred }`, `{ title }` or `{ hidden: false }` | Starring and renaming; *Keep in chats* (since 6.0). |
 | `GET conversations/{id}/sessions` | What a conversation's [sessions](#sessions-work-done-in-another-chat) are doing, for their rows, and its newest turns (since 6.0). |
@@ -2209,6 +2212,33 @@ skill · name".
 Without a `skills` adapter there is no picker, and a typed
 `/name` is sent as text, which the platform also reads.
 
+## Naming another chat: the `@` menu
+
+Since 6.0 (platform ADR-026). An agent can search and read the user's other chats
+(`search_session_transcripts`, `read_session`). With `@` the user says which one they mean.
+
+**The menu.** An `@` typed at the start of a word opens the user's other chats, the latest
+first, and what follows it filters them by title. It is drawn, placed and moved through as the
+[`/` picker](#choosing-a-skill-the--picker) is. The chats the list has are there at once; older
+ones are read from the server after a pause in the typing and come below them, so that no row
+moves. The open chat is left out. Where no title has what is typed there is no menu, and Enter
+sends the message: an `@` in an e-mail address, or one that means something else, is text. A
+space ends it too. Like the `/` picker, it opens while a turn runs as well, for the next message.
+
+**A chosen chat is text.** `@its title` takes the place of what was typed, marked as a chosen
+skill is. Changed by hand, it is text again. A `/name` inside a title runs no skill.
+
+**What is sent** is a link in the message itself, `[@its title](#session_<its id>)`: the one an
+agent writes for a [session](#sessions-work-done-in-another-chat). The platform tells its agents
+what it means, and nothing travels beside the message. In the transcript it is a link that opens
+that chat. A message you send yourself may hold one too.
+
+**Naming a chat lets the agent read it, not write in it**: before its first message to a chat it
+did not start, the user is asked.
+
+`config.composer.mentions: false` turns the menu off. Its words are `sidebarTitle` (its name, for
+a screen reader) and `typeToFilter`, and its icon is `conversation`.
+
 ## MCP servers: the `+` menu
 
 Since 5.1. With a `skills` or an `mcpServers` adapter the composer's `+` opens a
@@ -2547,7 +2577,11 @@ an older platform's sub-agents.
   `usageLastPromptNote`. Renamed: `usageSubAgents` is `usageSessions`,
   `usageSubAgentTree` is `usageTurnLimit`, `usageTreeLimitReached` is
   `usageTurnLimitReached`. New: the `session*` labels, `approvalMessageTo`,
-  `approvalMessageToChat`, `toolNameStartSession` and `toolNameSendMessage`.
+  `approvalMessageToChat`, `toolNameStartSession`, `toolNameSendMessage`,
+  `toolNameSearchSessionTranscripts` and `toolNameReadSession`.
+- **An `@` in the message box opens a menu** of the user's other chats
+  ([Naming another chat](#naming-another-chat-the--menu)). Turn it off with
+  `config.composer.mentions: false` where your agents cannot read them.
 - **Reserved tool names:** `start_session`, `send_message`, `search_session_transcripts`,
   `read_session`. `run_sub_agent` is free again.
 - **Styles gone:** `.cb-step-sub-agent` and every `.cb-sub-agent-*`.

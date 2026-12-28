@@ -37,10 +37,12 @@ export interface ConversationLink {
     title: string | null;
 }
 
-/** Narrows `GET /v1/user/conversations`. Both are optional and combine. */
+/** Narrows `GET /v1/user/conversations`. All are optional and combine. */
 export interface ConversationListFilters {
-    /** Case-insensitive match on the title or on anything the user wrote in the conversation. */
+    /** Case-insensitive match on the title, on anything the user wrote in the conversation, or on an answer. */
     query?: string;
+    /** Case-insensitive match on the title alone. Since 6.0. */
+    title?: string;
     /** `true` for starred only, `false` for unstarred only. */
     starred?: boolean;
 }

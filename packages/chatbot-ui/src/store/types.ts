@@ -323,6 +323,8 @@ export interface ChatActions {
     renameConversation: (conversationId: string, title: string) => Promise<void>;
     /** An empty query ends the search. */
     searchConversations: (query: string) => void;
+    /** The latest conversations whose title holds `title`; the list on screen stays as it is. Since 6.0. */
+    findConversations: (title: string) => Promise<ConversationSummary[]>;
     refreshConversations: () => Promise<void>;
     loadMoreConversations: () => Promise<void>;
     copyConversationId: () => void;

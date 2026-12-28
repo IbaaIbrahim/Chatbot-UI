@@ -311,6 +311,12 @@ export interface ComposerConfig {
     /** Defaults to `'auto'`. */
     density?: ComposerDensity;
     /**
+     * The menu of the user's other chats at an `@`, to name one in a message. For the
+     * agent it is a chat to read: `false` where the application gives its agents neither
+     * `search_session_transcripts` nor `read_session`. On by default. Since 6.0.
+     */
+    mentions?: boolean;
+    /**
      * The usage indicator in the footer line: a ring for the context window and
      * the conversation's total credits beside it. `false` removes it.
      */
@@ -512,6 +518,7 @@ export const DEFAULT_CHATBOT_CONFIG: ResolvedChatbotConfig = {
     composer: {
         attachments: true,
         density: 'auto',
+        mentions: true,
         usage: true,
         usageDetails: true,
         disclaimer: true,

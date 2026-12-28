@@ -93,6 +93,7 @@ export class ConversationClient {
         if (limit !== undefined) params.set('limit', String(limit));
         if (offset !== undefined) params.set('offset', String(offset));
         if (filters.query?.trim()) params.set('q', filters.query.trim());
+        if (filters.title?.trim()) params.set('title', filters.title.trim());
         if (filters.starred !== undefined) params.set('starred', String(filters.starred));
         const qs = params.toString();
         const data = await this._request<{ conversations: ConversationListResponse }>(

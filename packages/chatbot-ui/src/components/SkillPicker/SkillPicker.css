@@ -1,13 +1,4 @@
-/* The composer's skill picker (5.1): a menu (../Menu/Menu.css) at the `/`
- * being typed. SkillPicker.tsx places it by measuring and sets its position
- * and its greatest height; until it has, it is not shown. */
-
-.cb-skill-picker {
-    position: absolute;
-    z-index: 1000;
-    width: min(320px, 100%);
-    max-height: 320px;
-}
+/* The composer's skill picker (5.1): its rows, in the panel of ../PickerPanel. */
 
 /* One line: the name, then as much of the description as fits. The whole of it
  * is in the row's tooltip. */
@@ -29,7 +20,8 @@
     color: var(--cb-text-secondary);
 }
 
-/* A skill's `/name` in a text: behind the composer's, and in a sent message's.
+/* A skill's `/name` in a text: behind the composer's, as a chat's `@title` is
+ * there, and in a sent message's.
  * The shadow widens the tint without moving a letter, which the composer's
  * needs: it is drawn behind the text field's own words. */
 .cb-skill-mention {
