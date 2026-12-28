@@ -66,6 +66,8 @@ export interface ChatIcons {
     submenu: React.ReactNode;
     /** Trails the row of a session, which opens it. Drawn pointing right; mirrored right to left. Since 6.0. */
     openSession: React.ReactNode;
+    /** A chat, in the composer's `@` menu. Since 6.0. */
+    conversation: React.ReactNode;
     scrollDown: React.ReactNode;
     /** The header's "Conversation files" button. */
     files: React.ReactNode;
@@ -359,6 +361,11 @@ export const DEFAULT_ICONS: ChatIcons = {
     openSession: (
         <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
             <path d="m9 18 6-6-6-6" />
+        </svg>
+    ),
+    conversation: (
+        <svg width="16" height="16" viewBox="0 0 24 24" {...stroke} strokeWidth={1.8}>
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
     ),
     scrollDown: (

@@ -512,8 +512,10 @@ export interface UseConversationsResult {
     renameConversation: (id: string, title: string) => Promise<void>;
     /** Puts a hidden session in the list, where the user keeps their chats. */
     keepConversation: (id: string) => Promise<void>;
-    /** Searches titles on the server; an empty query ends the search. */
+    /** Searches on the server: titles, what the user wrote, and answers. An empty query ends the search. */
     searchConversations: (query: string) => void;
+    /** The latest conversations whose title holds `title`, read from the server; the list on screen stays as it is. */
+    findConversations: (title: string) => Promise<ConversationSummary[]>;
 }
 
 /** What `useConversations` reads when it writes into a loaded thread. */
@@ -769,6 +771,11 @@ export function useConversations(
             });
     }, [listClient]);
 
+    const findConversations = useCallback(async (title: string): Promise<ConversationSummary[]> => {
+        if (!listClient) return [];
+        return (await listClient.getConversations(0, PAGE_SIZE, { title })).items;
+    }, [listClient]);
+
     useEffect(() => {
         fetchConversations();
     }, [fetchConversations]);
@@ -794,5 +801,6 @@ export function useConversations(
         renameConversation,
         keepConversation,
         searchConversations,
+        findConversations,
     };
 }

@@ -485,6 +485,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         renameConversation,
         keepConversation,
         searchConversations,
+        findConversations,
     } = useConversations(gateway, storageApiUrl, { getLabels, getLanguage });
     const currentConversationId = activeConversationId || gateway?.getConversationId?.() || null;
 
@@ -1130,6 +1131,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             events.emit('conversation.renamed', { conversationId, title: title.trim() });
         },
         searchConversations,
+        findConversations,
         refreshConversations: fetchConversations,
         loadMoreConversations: loadMore,
         copyConversationId,
@@ -1269,6 +1271,7 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         setConversationStarred: (id, starred) => latest.current.setConversationStarred(id, starred),
         renameConversation: (id, title) => latest.current.renameConversation(id, title),
         searchConversations: query => latest.current.searchConversations(query),
+        findConversations: title => latest.current.findConversations(title),
         refreshConversations: () => latest.current.refreshConversations(),
         loadMoreConversations: () => latest.current.loadMoreConversations(),
         copyConversationId: () => latest.current.copyConversationId(),

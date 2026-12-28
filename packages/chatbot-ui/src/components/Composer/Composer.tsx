@@ -6,13 +6,15 @@ import { formatLabel, type LabelKey } from '../../common/labels';
 import { describeLabelledError } from '../../common/i18n';
 import { UsageIndicator } from '../UsageIndicator/UsageIndicator';
 import { CreditNotice } from '../CreditNotice/CreditNotice';
+import { ChatPicker } from '../ChatPicker/ChatPicker';
 import { ComposerMenu } from '../ComposerMenu/ComposerMenu';
 import { SkillPicker } from '../SkillPicker/SkillPicker';
 import { ComposerHighlights } from './ComposerHighlights';
+import { useChatPicker } from './useChatPicker';
 import { useSkillPicker } from './useSkillPicker';
 import { useStableId } from '../../common/useStableId';
 import { estimateDirection } from '../../common/direction';
-import type { TextEdit } from '../../common/skills';
+import type { TextEdit } from '../../common/typedToken';
 import {
     resolveStorageUploadUrl,
     parseUploadedFileResponse,
@@ -107,7 +109,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const skillsStatus = useChatState(s => s.skillsStatus);
     const canSwitchMcpServers = useChatState(s => s.canSwitchMcpServers);
     const creditNoticeId = useStableId('cb-credit-notice');
-    const skillPickerId = useStableId('cb-skill-picker');
+    const pickerId = useStableId('cb-composer-picker');
     const actions = useChatActions();
     const { registerComposer } = useChatRuntime();
     const format = useChatFormat();
@@ -140,7 +142,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     const [isDragging, setIsDragging] = useState(false);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const highlightsRef = useRef<HTMLDivElement>(null);
-    const slashRef = useRef<HTMLSpanElement>(null);
+    const tokenRef = useRef<HTMLSpanElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragCounterRef = useRef(0);
 
@@ -275,11 +277,18 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         else setInput(text);
     }, [input, applyPendingCaret]);
 
+    // The `@` at the start of a word, its menu, and the chats the message names (since 6.0).
+    const chatPicker = useChatPicker({ text: input, enabled: composerConfig.mentions && canType, applyEdit });
     // The `/` typed anywhere in the text, its menu, and the skill the message
     // runs (since 5.1): the text itself says which, as `/name`.
-    const skillPicker = useSkillPicker({ text: input, enabled: canPickSkills && !disabled, applyEdit });
-    const pickerOpen = skillPicker.token !== null;
-    const skillOptionId = (index: number) => `${skillPickerId}-option-${index}`;
+    const skillPicker = useSkillPicker({
+        text: input, enabled: canPickSkills && canType, except: chatPicker.marks, applyEdit,
+    });
+    // The caret is at the end of one sign's token at most, so one menu is open at most.
+    const pickerToken = skillPicker.token ?? chatPicker.token;
+    const activeOption = skillPicker.token ? skillPicker.activeIndex : chatPicker.activeIndex;
+    const hasOptions = skillPicker.token ? skillPicker.entries.length > 0 : chatPicker.token !== null;
+    const optionId = (index: number) => `${pickerId}-option-${index}`;
     const openSkillPicker = () => skillPicker.openAt(textareaRef.current?.selectionEnd ?? input.length);
 
     const uploadFile = useCallback(async (picked: File): Promise<AttachedFile | null> => {
@@ -391,11 +400,13 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
         if (!canSend) return;
         // As written: a chosen skill is the `/name` in the text, and goes
         // beside it as `invoked_skill`. A `/name` that names none is text.
-        const textToSend = input.trim();
+        // A chosen chat is the `@title` in the text, and goes as a link to it.
+        const textToSend = chatPicker.linked(input.trim());
         const skill = skillPicker.invokedSkill;
         const filesToSend = attachedFiles.length > 0 ? [...attachedFiles] : undefined;
         setInput('');
         skillPicker.reset();
+        chatPicker.reset();
         setAttachedFiles([]);
         setUploadError(null);
 
@@ -407,7 +418,7 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (skillPicker.onKey(e)) return;
+        if (skillPicker.onKey(e) || chatPicker.onKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
@@ -562,9 +573,9 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                         <ComposerHighlights
                             ref={highlightsRef}
                             text={input}
-                            mentions={skillPicker.marks}
-                            token={skillPicker.token}
-                            tokenRef={slashRef}
+                            marks={[...skillPicker.marks, ...chatPicker.marks]}
+                            token={pickerToken}
+                            tokenRef={tokenRef}
                             hint={labels.typeToFilter}
                             dir={direction}
                         />
@@ -576,22 +587,27 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                             onChange={(e) => {
                                 setInput(e.target.value);
                                 skillPicker.onType(e.target.value, e.target.selectionEnd);
+                                chatPicker.onType(e.target.value, e.target.selectionEnd);
                             }}
-                            onSelect={(e) => skillPicker.onCaret(e.currentTarget.selectionEnd)}
+                            onSelect={(e) => {
+                                skillPicker.onCaret(e.currentTarget.selectionEnd);
+                                chatPicker.onCaret(e.currentTarget.selectionEnd);
+                            }}
                             onScroll={alignHighlights}
                             onKeyDown={handleKeyDown}
                             // Leaving the box closes the picker; a press on one
                             // of its rows does not leave it.
-                            onBlur={skillPicker.close}
+                            onBlur={() => {
+                                skillPicker.close();
+                                chatPicker.close();
+                            }}
                             placeholder={placeholder}
                             aria-label={placeholder}
                             // The picker's list and its active row, while it is
                             // open: focus stays here, as in a combobox.
-                            aria-autocomplete={canPickSkills ? 'list' : undefined}
-                            aria-controls={pickerOpen ? skillPickerId : undefined}
-                            aria-activedescendant={pickerOpen && skillPicker.entries.length > 0
-                                ? skillOptionId(skillPicker.activeIndex)
-                                : undefined}
+                            aria-autocomplete={canPickSkills || composerConfig.mentions ? 'list' : undefined}
+                            aria-controls={pickerToken ? pickerId : undefined}
+                            aria-activedescendant={hasOptions ? optionId(activeOption) : undefined}
                             disabled={!canType}
                             rows={1}
                         />
@@ -676,16 +692,27 @@ export const Composer = React.forwardRef<ComposerHandle, ComposerProps>(({
                 </div>
                 {skillPicker.token && (
                     <SkillPicker
-                        id={skillPickerId}
-                        anchorRef={slashRef}
+                        id={pickerId}
+                        anchorRef={tokenRef}
                         entries={skillPicker.entries}
                         activeIndex={skillPicker.activeIndex}
                         query={skillPicker.token.query}
                         status={skillsStatus}
                         hasSkills={skills.length > 0}
-                        optionId={skillOptionId}
+                        optionId={optionId}
                         onActivate={skillPicker.activate}
                         onHover={skillPicker.setActiveIndex}
+                    />
+                )}
+                {chatPicker.token && (
+                    <ChatPicker
+                        id={pickerId}
+                        anchorRef={tokenRef}
+                        chats={chatPicker.chats}
+                        activeIndex={chatPicker.activeIndex}
+                        optionId={optionId}
+                        onActivate={chatPicker.activate}
+                        onHover={chatPicker.setActiveIndex}
                     />
                 )}
             </div>

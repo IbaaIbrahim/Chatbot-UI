@@ -250,10 +250,10 @@ const Table = ({ node: element, children }: React.ComponentPropsWithoutRef<'tabl
     );
 };
 
-/** How an agent links a session it names (platform ADR-026 §5): `[its title](#session_<its id>)`. */
+/** How an agent links a session it names, and a message a chat: `[its title](#session_<its id>)` (platform ADR-026). */
 const SESSION_LINK = /^#session_([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i;
 
-/** A link. One to a session opens it in the chat (since 6.0). */
+/** A link. One to a session opens it in the chat, and has its title's own direction (since 6.0). */
 const Link = ({ node, href, children, ...rest }: React.ComponentPropsWithoutRef<'a'> & ExtraProps) => {
     const actions = useOptionalChatRuntime()?.actions;
     const sessionId = SESSION_LINK.exec(href ?? '')?.[1];
@@ -263,7 +263,8 @@ const Link = ({ node, href, children, ...rest }: React.ComponentPropsWithoutRef<
             void actions.selectConversation(sessionId);
         }
         : undefined;
-    return <a {...rest} href={href} onClick={open}>{children}</a>;
+    const dir = sessionId ? estimateDirection(prose(node as HastNode)) : undefined;
+    return <a {...rest} href={href} onClick={open} dir={dir}>{children}</a>;
 };
 
 /** Never recreated — see {@link BlockScopeValue}. */

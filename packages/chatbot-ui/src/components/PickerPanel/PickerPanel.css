@@ -1,0 +1,10 @@
+/* The menu at a sign being typed in the composer, `/` or `@` (../Menu/Menu.css).
+ * PickerPanel.tsx places it by measuring and sets its position and its greatest
+ * height; until it has, it is not shown. */
+
+.cb-picker-panel {
+    position: absolute;
+    z-index: 1000;
+    width: min(320px, 100%);
+    max-height: 320px;
+}

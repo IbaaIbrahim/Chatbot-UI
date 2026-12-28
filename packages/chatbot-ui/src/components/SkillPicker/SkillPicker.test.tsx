@@ -11,6 +11,9 @@ import { ChatbotProvider } from '../../context/ChatbotContext';
 import { useChatRuntime, useChatState } from '../../store/hooks';
 import type { ChatRuntime, SkillsAdapter, StandingContextService } from '../../store/types';
 import { Composer } from '../Composer/Composer';
+import {
+    activeOption, click, listbox, marked, moveCaret, options, press, textarea, type, written,
+} from '../Composer/composer.testkit';
 import { MessageBubble } from '../MessageBubble/MessageBubble';
 
 // The attachment viewer's PDF library needs DOMMatrix, which jsdom lacks; no
@@ -98,60 +101,9 @@ async function mount(
     return container;
 }
 
-const textarea = (): HTMLTextAreaElement => container!.querySelector('textarea')!;
-const listbox = (): HTMLElement | null => container!.querySelector('[role="listbox"]');
-const optionNames = (): string[] => Array.from(container!.querySelectorAll('[role="option"]'))
-    .map(option => option.firstElementChild?.textContent ?? '');
-const activeOption = (): string | null => {
-    const id = textarea().getAttribute('aria-activedescendant');
-    return id ? document.getElementById(id)?.firstElementChild?.textContent ?? null : null;
-};
-
-/** Types `value`, the caret at its `|`, or at its end without one. */
-async function type(value: string): Promise<void> {
-    const text = value.replace('|', '');
-    const caret = value.includes('|') ? value.indexOf('|') : text.length;
-    await act(async () => {
-        const field = textarea();
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
-        field.setSelectionRange(caret, caret);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-}
-
-async function press(key: string): Promise<void> {
-    await act(async () => {
-        textarea().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-    });
-}
-
-/** Moves the caret without typing, as the arrows or a click do. */
-async function moveCaret(position: number): Promise<void> {
-    await act(async () => {
-        const field = textarea();
-        field.focus();
-        field.setSelectionRange(position, position);
-        field.dispatchEvent(new Event('select', { bubbles: true }));
-        document.dispatchEvent(new Event('selectionchange'));
-        field.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
-    });
-}
-
-/** The text with a `|` at the caret. */
-const written = (): string => {
-    const { value, selectionStart } = textarea();
-    return `${value.slice(0, selectionStart)}|${value.slice(selectionStart)}`;
-};
-
-/** What is marked in the composer's text: the skill the message will run. */
-const marked = (): string[] => Array.from(container!.querySelectorAll('.cb-composer-highlights .cb-skill-mention'))
-    .map(mark => mark.textContent ?? '');
-
-async function click(element: Element): Promise<void> {
-    await act(async () => {
-        (element as HTMLElement).click();
-    });
-}
+/** The rows' names, without their descriptions. */
+const optionNames = (): string[] => options().map(option => option.firstElementChild?.textContent ?? '');
+const activeName = (): string | null => activeOption()?.firstElementChild?.textContent ?? null;
 
 const adapter = (overrides: Partial<SkillsAdapter> = {}): SkillsAdapter & { list: ReturnType<typeof vi.fn> } => ({
     list: vi.fn(async () => SKILLS),
@@ -185,7 +137,7 @@ describe('the skill picker', () => {
         expect(headings).toEqual([L.mySkills, L.systemSkills]);
         expect(optionNames()).toEqual(['build-checklist', 'flowdit:flowdit-issues', 'review-report']);
         expect(textarea().getAttribute('aria-controls')).toBe(listbox()!.id);
-        expect(activeOption()).toBe('build-checklist');
+        expect(activeName()).toBe('build-checklist');
     });
 
     it('filters as the user types, and says when nothing matches', async () => {
@@ -228,7 +180,7 @@ describe('the skill picker', () => {
 
         await type('Please use /| for the forklifts');
         await press('ArrowDown');
-        expect(activeOption()).toBe('flowdit:flowdit-issues');
+        expect(activeName()).toBe('flowdit:flowdit-issues');
         await press('ArrowUp');
         await press('Enter');
 
