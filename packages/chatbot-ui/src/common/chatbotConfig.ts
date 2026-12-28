@@ -62,6 +62,12 @@ export interface ChatbotConfig {
     featureCards?: FeatureCardItem[];
     /** Fenced code blocks the host draws itself — charts, tables, cards. See {@link MarkdownConfig}. */
     markdown?: MarkdownConfig;
+    /**
+     * `true` turns projects on: chats grouped with the instructions and files they share.
+     * The sidebar has "Projects", a chat's menu "Move to project", and a chat says which it
+     * is in. Off by default, and without a client that can read them. Since 6.0.
+     */
+    projects?: boolean;
 }
 
 /**
@@ -311,13 +317,19 @@ export interface ComposerConfig {
     /** Defaults to `'auto'`. */
     density?: ComposerDensity;
     /**
+     * The menu of the user's other chats at an `@`, to name one in a message. For the
+     * agent it is a chat to read: `false` where the application gives its agents neither
+     * `search_session_transcripts` nor `read_session`. On by default. Since 6.0.
+     */
+    mentions?: boolean;
+    /**
      * The usage indicator in the footer line: a ring for the context window and
      * the conversation's total credits beside it. `false` removes it.
      */
     usage?: boolean;
     /**
      * The breakdown card the usage indicator opens on click — context window,
-     * this turn, sub-agents, the whole conversation. `false` leaves the ring and
+     * this turn, its sessions, the whole conversation. `false` leaves the ring and
      * the total credits, with nothing to open. On by default.
      */
     usageDetails?: boolean;
@@ -463,6 +475,7 @@ export interface ResolvedChatbotConfig {
     quickActions: QuickActionItem[];
     featureCards: FeatureCardItem[];
     markdown: ResolvedMarkdownConfig;
+    projects: boolean;
 }
 
 /** {@link MarkdownConfig} with every layer applied and the removed renderers gone. */
@@ -512,6 +525,7 @@ export const DEFAULT_CHATBOT_CONFIG: ResolvedChatbotConfig = {
     composer: {
         attachments: true,
         density: 'auto',
+        mentions: true,
         usage: true,
         usageDetails: true,
         disclaimer: true,
@@ -534,6 +548,7 @@ export const DEFAULT_CHATBOT_CONFIG: ResolvedChatbotConfig = {
     quickActions: [],
     featureCards: [],
     markdown: { blockRenderers: Object.freeze(emptyRendererMap()) },
+    projects: false,
 };
 
 /**
@@ -627,6 +642,7 @@ export function mergeChatbotConfig(base: ResolvedChatbotConfig, layer: ChatbotCo
         quickActions: layer.quickActions ?? base.quickActions,
         featureCards: layer.featureCards ?? base.featureCards,
         markdown: mergeMarkdown(base.markdown, layer.markdown),
+        projects: layer.projects ?? base.projects,
     };
 }
 

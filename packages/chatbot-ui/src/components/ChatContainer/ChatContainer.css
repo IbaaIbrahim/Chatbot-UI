@@ -222,15 +222,6 @@
     background-color: var(--cb-bg-secondary) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
-    /* Above the scroll-progress bar (100), which is the point.
-     *
-     * `position: relative` here makes the header a stacking context, so the
-     * agent switcher's menu is trapped inside it: its own `z-index: 70` is
-     * resolved against the header's siblings, not against them, and the progress
-     * bar at 100 painted the blue line straight across the open dropdown.
-     * Raising the *header* is what lifts everything it contains. */
-    z-index: 110;
-    position: relative;
 }
 
 .cb-actions {
@@ -326,7 +317,7 @@
     height: 30px;
     padding: 0 11px;
     border-radius: var(--cb-radius-md, 8px);
-    border: 1px solid var(--cb-accent-tint-30);
+    border: 1px solid var(--cb-accent-tint-45);
     background: transparent;
     color: var(--cb-accent-primary, #6366f1);
     font-size: 13px;
@@ -344,25 +335,8 @@
 }
 
 .cb-header-new-chat-btn:hover {
-    background: var(--cb-accent-tint-8);
+    background: var(--cb-accent-tint-12);
     border-color: var(--cb-accent-primary, #6366f1);
-}
-
-[data-theme='dark'] .cb-header-new-chat-btn,
-.cb-chat-container:not([data-theme='light']) .cb-header-new-chat-btn {
-    color: var(--cb-accent-primary);
-    border-color: var(--cb-accent-tint-45);
-}
-
-[data-theme='dark'] .cb-header-new-chat-btn svg,
-.cb-chat-container:not([data-theme='light']) .cb-header-new-chat-btn svg {
-    color: var(--cb-accent-primary);
-}
-
-[data-theme='dark'] .cb-header-new-chat-btn:hover,
-.cb-chat-container:not([data-theme='light']) .cb-header-new-chat-btn:hover {
-    background: var(--cb-accent-tint-18);
-    border-color: var(--cb-accent-primary);
 }
 
 .cb-header-dropdown-menu {
@@ -471,21 +445,13 @@
 }
 
 /* Delete thread danger row in context menu */
-.cb-header-menu-item.cb-header-menu-item-danger {
-    color: #ef4444;
-}
-
+.cb-header-menu-item.cb-header-menu-item-danger,
 .cb-header-menu-item.cb-header-menu-item-danger svg {
-    color: #ef4444;
+    color: var(--cb-status-failed);
 }
 
 .cb-header-menu-item.cb-header-menu-item-danger:hover {
     background-color: rgba(239, 68, 68, 0.08);
-    color: #dc2626;
-}
-
-.cb-header-menu-item.cb-header-menu-item-danger:hover svg {
-    color: #dc2626;
 }
 
 :root .cb-minimize-btn {
@@ -634,7 +600,7 @@
 }
 
 /* Below the header: the transcript and the composer (`.cb-chat-view`), and
- * the Artifacts view in their place while it shows (2026-10-14). One grid
+ * the Artifacts or the Projects view in their place while it shows. One grid
  * cell holds both, so the view gets exactly the room the chat had, in every
  * mode. The chat is hidden rather than unmounted: `visibility` keeps its
  * layout, scroll position and state, takes it out of the Tab order and the
@@ -661,15 +627,16 @@
     flex-direction: column;
 }
 
-.cb-chat-stage.is-showing-artifacts > .cb-chat-view,
-.cb-chat-stage.is-showing-artifacts > .cb-chat-view * {
+.cb-chat-stage.is-showing-view > .cb-chat-view,
+.cb-chat-stage.is-showing-view > .cb-chat-view * {
     visibility: hidden !important;
 }
 
-/* Above the footer, which is positioned (z-index 10) for its own menus. */
+/* Below the header (z-index 10, ChatHeader.css), whose menus hang over the view.
+ * The footer is at 10 as well, but hidden while a view shows. */
 .cb-chat-stage > .cb-artifacts-view {
     position: relative;
-    z-index: 11;
+    z-index: 1;
 }
 
 .cb-messages-area {

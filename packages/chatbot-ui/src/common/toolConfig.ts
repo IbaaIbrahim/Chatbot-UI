@@ -120,8 +120,8 @@ export interface ServerToolConfig extends ToolPresentation {
  */
 export interface ToolPresentation {
     /**
-     * Human-readable display name for this tool. Shown in step badges,
-     * sub-agent summaries, and group headers in place of the tool slug key —
+     * Human-readable display name for this tool. Shown in step badges, a
+     * session's card and group headers in place of the tool slug key —
      * live and in a reloaded conversation, since the name is worked out when a
      * row is drawn. The library does not translate it: pass it in the user's
      * language (and a new `tools` map when the language changes).
@@ -148,10 +148,9 @@ export interface ToolPresentation {
      * watched run. It is wrong in two situations, and each has a value here:
      *
      * - `'turn'` — the control moves to a row at the end of the assistant's
-     *   message, **outside** any collapsed block it was nested in. A tool called
-     *   by a sub-agent renders inside that sub-agent's block, which is collapsed
-     *   by default; a button in there is a button nobody clicks. Hoisting is not
-     *   a styling preference, it is the difference between reachable and not.
+     *   message, **outside** the collapsed section its call's row may be in: a
+     *   button in there is a button nobody clicks. Hoisting is not a styling
+     *   preference, it is the difference between reachable and not.
      * - `'turn-end'` — same place, but it waits until the whole turn has
      *   finished. For a result that is only meaningful complete: offering "open
      *   the report" while the agent is still adding to it invites the user to
@@ -245,20 +244,6 @@ export interface ClientToolDefinition {
      */
     requires_approval?: boolean;
     /**
-     * Let a **delegated sub-agent** call this tool too (ADR-008).
-     *
-     * A sub-agent is its own job, and the tools on this request reach only the
-     * agent the user is talking to unless they are marked here. Share a tool a
-     * worker needs to check its own result (a validator, a lookup) so it can
-     * fix its work before handing it up. Leave it off for anything that shows
-     * the user something or acts for them: that is the parent's job, and an
-     * agent offered a tool will use it.
-     *
-     * The browser runs a sub-agent's call exactly like its parent's. A handoff
-     * sub-agent takes the turn over and receives every tool regardless.
-     */
-    share_with_sub_agents?: boolean;
-    /**
      * Keep the tool out of the model's context until it needs it (platform
      * ADR-024 §6), as the Claude API's ``defer_loading`` does: the model sees
      * its name, finds it with the platform's ``tool_search`` (by its name,
@@ -336,6 +321,11 @@ export const TOOL_NAME_LABELS: Readonly<Record<string, LabelKey>> = Object.freez
     show_step_output: 'toolNameShowStepOutput',
     find_conversation_artifacts: 'toolNameFindConversationArtifacts',
     get_step_details: 'toolNameGetStepDetails',
+    send_user_file: 'toolNameSendUserFile',
+    start_session: 'toolNameStartSession',
+    send_message: 'toolNameSendMessage',
+    search_session_transcripts: 'toolNameSearchSessionTranscripts',
+    read_session: 'toolNameReadSession',
     // The platform's meta-tools. A step of one renders as what it did —
     // "Loaded skill · …" — unless the host names the tool itself; see
     // common/metaTools.ts. These names are what the generic row falls back to.

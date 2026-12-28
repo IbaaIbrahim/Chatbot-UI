@@ -9,8 +9,8 @@ import { describe, expect, it } from 'vitest';
  * rule in Files.css names, resolved through the theme tokens in styles.css,
  * so a rule that moves to another token is measured again. Last, the chat's
  * focus ring token on every surface (and on a message's edit box), its plain
- * light colour for a browser without color-mix(), and every focus rule in the
- * library.
+ * light colour for a browser without color-mix(), every focus rule in the
+ * library, and its words in the light theme and the dark one.
  */
 
 // Read from disk: vitest hands a stylesheet to a test empty, even as `?raw`.
@@ -104,6 +104,18 @@ describe('Files.css', () => {
         expect(valueOf(':root .cb-files-panel .cb-files-segment', 'padding-inline')).toBe('12px 10px');
     });
 
+    it("keeps a host's indent and margins for `ul` out of the lists", () => {
+        expect(valueOf(':root .cb-files-list', 'margin-block')).toBe('0');
+        expect(valueOf(':root .cb-files-list', 'padding')).toBe('0');
+    });
+
+    it("hides a row's icons in a dialog until it is pointed at, but never the tick of a chat's project", () => {
+        expect(filesCss).toMatch(/\n {4}\.cb-files-panel \.cb-file-actions \{\s*opacity: 0;/);
+        const projectsCss = uncomment(readFileSync(new URL('../Projects/Projects.css', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+        // One class more than the rule above, so that the order of the stylesheets does not matter.
+        expect(projectsCss).toMatch(/\n:root \.cb-project-dialog \.cb-file-actions \{\s*opacity: 1;/);
+    });
+
     it('fades the scrim without moving it; the dialog alone rises', () => {
         expect(valueOf('.cb-files-overlay', 'animation')).toMatch(/^cb-files-scrim-in /);
         const scrimIn = /@keyframes cb-files-scrim-in\s*\{([\s\S]*?)\n\}/.exec(filesCss);
@@ -129,13 +141,14 @@ function themeTokens(theme: 'dark' | 'light'): Tokens {
         const start = tokensCss.indexOf('{', tokensCss.indexOf(marker));
         return tokensCss.slice(start + 1, tokensCss.indexOf('}', start));
     };
-    const dark = read(blockAfter('.cb-chat-container,'));
-    return theme === 'dark' ? dark : { ...dark, ...read(blockAfter(".cb-chat-container[data-theme='light'],")) };
+    const dark: Tokens = { ...read(blockAfter('.cb-chat-container,')), 'color-scheme': 'dark' };
+    return theme === 'dark' ? dark
+        : { ...dark, ...read(blockAfter(".cb-chat-container[data-theme='light'],")), 'color-scheme': 'light' };
 }
 
 const TRANSPARENT: Rgba = [0, 0, 0, 0];
 
-/** A colour as the stylesheets write one: hex, rgba(), var() and color-mix(in srgb, …). */
+/** A colour as the stylesheets write one: hex, rgba(), var(), color-mix(in srgb, …) and light-dark(…, …). */
 function colour(value: string, tokens: Tokens): Rgba {
     const text = value.trim();
     if (text === 'transparent') return TRANSPARENT;
@@ -152,6 +165,8 @@ function colour(value: string, tokens: Tokens): Rgba {
         const [r, g, b, a = '1'] = rgba[1].split(',').map(part => part.trim());
         return [Number(r), Number(g), Number(b), Number(a)];
     }
+    const both = /^light-dark\((.+)\)$/.exec(text);
+    if (both) return colour(topLevelParts(both[1])[tokens['color-scheme'] === 'light' ? 0 : 1], tokens);
     const mixed = /^color-mix\(in srgb,\s*(.+?)\s+(\d+)%,\s*(.+)\)$/.exec(text);
     if (mixed) return mix(colour(mixed[1], tokens), Number(mixed[2]) / 100, colour(mixed[3], tokens));
     throw new Error(`not a colour: ${text}`);
@@ -567,6 +582,90 @@ describe('focus across the chat', () => {
     });
 });
 
+describe('light and dark across the chat', () => {
+    // A chat told `theme="system"` carries no `data-theme`, so a component rule cannot ask for
+    // the theme: until 6.0 eleven of them took a chat without one for dark, and on a light computer
+    // the open chat's title was white on light blue. A component draws in the tokens, or writes
+    // both colours with light-dark(), which follows the `color-scheme` set beside the tokens.
+    it('names the theme in styles.css alone', () => {
+        const naming = componentStylesheets().filter(({ css }) => /data-theme|prefers-color-scheme/.test(css));
+        expect(naming.map(({ file }) => file)).toEqual([]);
+    });
+
+    it('tells the browser the theme, whether the host chose it or the computer', () => {
+        const css = tokensCss.replace(/\s+/g, ' ');
+        const roots = (suffix: string) => ['.cb-chat-container', '.cb-chat-launcher', '.cb-root'].map(root => root + suffix).join(', ');
+        expect(css).toContain(`${roots('')} { color-scheme: dark; }`);
+        expect(css).toContain(`${roots("[data-theme='light']")} { color-scheme: light; }`);
+        expect(css).toContain(`@media (prefers-color-scheme: light) { ${roots(":not([data-theme='dark'])")} { color-scheme: light; } }`);
+    });
+
+    it('writes out no colour for words but where it suits both themes', () => {
+        // Where a literal may stay, and why.
+        const OWN_WORDS: Array<[RegExp, string]> = [
+            [/cb-attachment-viewer|cb-pdf-pagination|cb-lightbox/, 'the viewer is dark in both themes'],
+            [/cb-welcome-sparkle-badge|cb-card-visual|cb-chip-secondary/, "the start screen's art has a ground of its own"],
+            [/is-starred/, "the star's amber"],
+            [/cb-composer-footer/, 'a middle grey, for the note under the message box'],
+        ];
+        const stray = componentStylesheets().flatMap(({ file, css }) => Array.from(css.matchAll(/([^{};]+)\{([^{}]*)\}/g))
+            .map(match => ({ selector: match[1].trim().replace(/\s+/g, ' '), words: lastDeclared(match[2], 'color') }))
+            .filter(({ words }) => words !== null && /^(#|rgba?\()/.test(words))
+            .filter(({ selector }) => !OWN_WORDS.some(([where]) => where.test(selector)))
+            .map(({ selector, words }) => `${file} ${selector} { color: ${words} }`));
+        expect(stray).toEqual([]);
+    });
+
+    /** The colour `property` gets in `theme` from the last rule for `selector` in `file` that sets it. */
+    const painted = (theme: 'dark' | 'light', file: string, selector: string, property: string): Rgba => {
+        const value = declaredIn(componentStylesheets().find(sheet => sheet.file === file)!.css, selector, property);
+        if (value === null) throw new Error(`${selector} sets no ${property}`);
+        return colour(value, themeTokens(theme));
+    };
+    const token = (theme: 'dark' | 'light', name: string) => colour(`var(${name})`, themeTokens(theme));
+
+    it.each(['light', 'dark'] as const)("reads the open chat's title, a start screen's badge and a code block at 4.5:1 or more (%s)", theme => {
+        const drawer = 'ConversationDrawer/ConversationDrawer.css';
+        const row = over(painted(theme, drawer, '.cb-conversation-item.active', 'background'), token(theme, '--cb-bg-secondary'));
+        expect(contrast(painted(theme, drawer, '.cb-conversation-title', 'color'), row), 'the title').toBeGreaterThanOrEqual(4.5);
+
+        const welcome = 'WelcomeScreen/WelcomeScreen.css';
+        const badge = over(painted(theme, welcome, '.cb-welcome-privacy-badge', 'background-color'), token(theme, '--cb-bg-primary'));
+        expect(contrast(painted(theme, welcome, '.cb-welcome-privacy-badge', 'color'), badge), 'the badge').toBeGreaterThanOrEqual(4.5);
+
+        const bubble = 'MessageBubble/MessageBubble.css';
+        BACKGROUNDS.forEach(background => {
+            const block = over(painted(theme, bubble, ':root .cb-markdown-content pre', 'background'), token(theme, background));
+            expect(contrast(painted(theme, bubble, ':root .cb-markdown-content pre code', 'color'), block), `code on ${background}`)
+                .toBeGreaterThanOrEqual(4.5);
+        });
+    });
+
+    it("frames a code block, and none of its lines: its rule weighs what an inline word's does, and comes later", () => {
+        const sheet = componentStylesheets().find(({ file }) => file === 'MessageBubble/MessageBubble.css')!.css;
+        const [word, line] = [':root .cb-markdown-content code {', ':root .cb-markdown-content pre code {'].map(rule => sheet.indexOf(rule));
+        expect(word).toBeGreaterThan(-1);
+        expect(line).toBeGreaterThan(word);
+        expect(declaredIn(sheet, ':root .cb-markdown-content pre code', 'border')).toBe('none');
+    });
+
+    it.each(['light', 'dark'] as const)("draws the start screen's coloured icons at 3:1 or more on their tiles (%s)", theme => {
+        ['pin', 'clipboard', 'message'].forEach(icon => {
+            const part = (property: string) => painted(theme, 'WelcomeScreen/WelcomeScreen.css', `.cb-suggestion-icon-badge.cb-icon-${icon}`, property);
+            expect(contrast(part('color'), over(part('background-color'), token(theme, '--cb-bg-primary'))), icon).toBeGreaterThanOrEqual(3);
+        });
+    });
+
+    it("reads a refused file, Delete in a menu and a step's labels at 4.5:1 or more in the light theme", () => {
+        const composer = 'Composer/Composer.css';
+        const refused = over(painted('light', composer, '.cb-upload-error', 'background'), token('light', '--cb-bg-secondary'));
+        expect(contrast(painted('light', composer, '.cb-upload-error', 'color'), refused), 'the refused file').toBeGreaterThanOrEqual(4.5);
+        expect(contrast(token('light', '--cb-status-failed'), token('light', '--cb-bg-elevated')), 'Delete').toBeGreaterThanOrEqual(4.5);
+        const label = painted('light', 'ToolInvocation/ToolInvocation.css', '.cb-tool-detail-key', 'color');
+        expect(contrast(label, token('light', '--cb-bg-secondary')), 'the label').toBeGreaterThanOrEqual(4.5);
+    });
+});
+
 describe('the brand (`--cb-brand-*`)', () => {
     // A host colours the chat with the public `--cb-brand-*` properties, read
     // in styles.css and never declared there (2026-10-22). Here: the chat
@@ -647,7 +746,6 @@ describe('the brand (`--cb-brand-*`)', () => {
         const FILLS: Array<[string, string]> = [
             ['ChatContainer/ChatContainer.css', '.cb-launcher-btn'],
             ['Composer/Composer.css', '.cb-send-btn.active'],
-            ['MessageBubble/MessageBubble.css', '.cb-avatar-assistant'],
             ['MessageBubble/MessageBubble.css', '.cb-edit-save'],
             ['Questionnaire/QuestionnaireForm.css', ':root .cb-questionnaire-submit'],
             ['AttachmentViewer/AttachmentViewer.css', '.cb-attachment-viewer-action-btn.primary'],

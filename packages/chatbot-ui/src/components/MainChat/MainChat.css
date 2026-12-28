@@ -17,8 +17,9 @@
     position: relative;
 }
 
-.cb-main-chat-thinking {
-    padding-inline-start: var(--cb-space-4);
+/* Where the reply's text will start. */
+.cb-main-chat-thinking .cb-thinking-container {
+    padding-inline: 0;
 }
 
 /* Says why a turn cannot finish, without competing with the transcript. */

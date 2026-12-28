@@ -9,6 +9,7 @@ import {
     formatRelativeDate as formatRelative,
     formattingLocale,
     type ChatFormat,
+    type LabelledError,
 } from '../../common/i18n';
 import { useStableId } from '../../common/useStableId';
 import { useAuthenticatedFetch, useIcons, useLabels } from '../../store/hooks';
@@ -16,6 +17,8 @@ import { AttachmentViewerModal, inferContentType, type Attachment } from '../Att
 import { estimateDirection } from '../../common/direction';
 
 const { useEffect, useLayoutEffect, useRef, useState } = React;
+
+const HTTP_NOT_FOUND = 404;
 
 /**
  * What the conversation files panel and the Artifacts view share: the header,
@@ -415,45 +418,66 @@ function useNearViewport(ref: React.RefObject<HTMLElement>): boolean {
     return near;
 }
 
+/** No second try: a listed file is stored, so one that is not found is gone. */
+const NO_RETRIES: readonly number[] = [];
+
 /**
- * An image file's thumbnail, fetched with the user's token — but only once
- * its row comes near the visible part of the list, a few at a time, and from
- * the provider's cache when it is already there. The kind's icon stands in
- * until then, and if it fails.
+ * A stored image, fetched with the user's token — but only once its element
+ * comes near the visible area, a few at a time, and from the provider's cache
+ * when it is already there. `url` is `null` until it has arrived.
+ *
+ * `notFoundRetriesMs` is for a file the platform may not have recorded yet:
+ * a 404 is asked about again after each of these waits.
  *
  * Until 2026-10-14 every image row fetched its whole file as soon as the list
  * mounted, all at once: a conversation with many saved charts, or a few pages
  * of artifacts, sent one storage request per image and held every blob.
  */
-const ThumbnailImage: React.FC<{ src: string; fallback: React.ReactNode }> = ({ src, fallback }) => {
+export function useStoredImage(
+    holderRef: React.RefObject<HTMLElement>,
+    src: string,
+    notFoundRetriesMs: readonly number[] = NO_RETRIES,
+): { url: string | null; failed: boolean; onError: () => void } {
     const fetchAuthenticatedUrl = useAuthenticatedFetch();
-    const holderRef = useRef<HTMLSpanElement>(null);
     const near = useNearViewport(holderRef);
-    const [imageSrc, setImageSrc] = useState<string | null>(null);
+    const [url, setUrl] = useState<string | null>(null);
     const [failed, setFailed] = useState(false);
 
     useEffect(() => {
         if (!near || !fetchAuthenticatedUrl) return undefined;
         let wanted = true;
+        let timer: number | undefined;
         setFailed(false);
-        scheduleThumbnail(() => fetchAuthenticatedUrl(src), () => wanted).then(
-            url => {
-                if (wanted && url) setImageSrc(url);
-            },
-            () => {
-                if (wanted) setFailed(true);
-            }
-        );
+        const load = (attempt: number) => {
+            scheduleThumbnail(() => fetchAuthenticatedUrl(src), () => wanted).then(
+                fetched => {
+                    if (wanted && fetched) setUrl(fetched);
+                },
+                (error: Partial<LabelledError>) => {
+                    if (!wanted) return;
+                    const delay = error?.labelValues?.status === HTTP_NOT_FOUND ? notFoundRetriesMs[attempt] : undefined;
+                    if (delay === undefined) setFailed(true);
+                    else timer = window.setTimeout(() => load(attempt + 1), delay);
+                }
+            );
+        };
+        load(0);
         return () => {
             wanted = false;
+            window.clearTimeout(timer);
         };
-    }, [near, src, fetchAuthenticatedUrl]);
+    }, [near, src, fetchAuthenticatedUrl, notFoundRetriesMs]);
 
+    return { url: failed ? null : url, failed, onError: () => setFailed(true) };
+}
+
+/** An image file's thumbnail. The kind's icon stands in until it arrives, and if it fails. */
+const ThumbnailImage: React.FC<{ src: string; fallback: React.ReactNode }> = ({ src, fallback }) => {
+    const holderRef = useRef<HTMLSpanElement>(null);
+    const image = useStoredImage(holderRef, src);
     return (
         <span ref={holderRef} className="cb-file-thumb-image">
-            {imageSrc && !failed
-                ? <img src={imageSrc} alt="" decoding="async" onError={() => setFailed(true)} />
-                : fallback}
+            {image.url ? <img src={image.url} alt="" decoding="async" onError={image.onError} /> : fallback}
         </span>
     );
 };
@@ -752,6 +776,49 @@ export const DownloadButton: React.FC<{
             }}
         >
             {busy ? <span className="cb-files-spinner" aria-hidden="true" /> : icons.download}
+        </button>
+    );
+};
+
+/** How long a first click on a remove button waits for the second before it lets go. */
+const CONFIRM_REMOVE_MS = 4000;
+
+/** Whether a button's first click is waiting for the second, which does `onConfirmed`; and what a click does. */
+export function useSecondClick(onConfirmed: () => void): [boolean, () => void] {
+    const [isConfirming, setIsConfirming] = useState(false);
+
+    useEffect(() => {
+        if (!isConfirming) return undefined;
+        const timer = window.setTimeout(() => setIsConfirming(false), CONFIRM_REMOVE_MS);
+        return () => window.clearTimeout(timer);
+    }, [isConfirming]);
+
+    return [isConfirming, () => {
+        setIsConfirming(!isConfirming);
+        if (isConfirming) onConfirmed();
+    }];
+}
+
+/** Removes something at the second click: the first turns it into the question. Since 6.0. */
+export const RemoveButton: React.FC<{
+    label: string;
+    confirmLabel: string;
+    /** What it removes, for its accessible name. */
+    item: string;
+    onRemove: () => void;
+}> = ({ label, confirmLabel, item, onRemove }) => {
+    const labels = useLabels();
+    const icons = useIcons();
+    const [isConfirming, click] = useSecondClick(onRemove);
+    return (
+        <button
+            type="button"
+            className={`cb-file-action cb-file-action-danger${isConfirming ? ' is-confirming' : ''}`}
+            aria-label={isConfirming ? confirmLabel : actionOnItem(labels, label, item)}
+            title={isConfirming ? confirmLabel : label}
+            onClick={click}
+        >
+            {isConfirming ? confirmLabel : icons.delete}
         </button>
     );
 };

@@ -66,7 +66,7 @@ export default defineConfig(({ mode }) => {
             // without this every suite lands in `dist` as a declaration file.
             dts({
                 insertTypesEntry: true,
-                exclude: ['node_modules/**', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
+                exclude: ['node_modules/**', 'src/**/*.test.ts', 'src/**/*.test.tsx', 'src/**/*.testkit.ts'],
             })
         ]
     };

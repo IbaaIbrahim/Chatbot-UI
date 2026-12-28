@@ -139,7 +139,7 @@ function useDrawnLanguages(): { languages: string[]; renderers: Record<string, B
  * Scroll the transcript to a block — the transcript's own scroll view, not
  * every scrollable ancestor (the host's page among them) — and put focus on
  * it, marked for a moment. The block is found by its key and turn; a block in
- * a collapsed sub-agent run is not drawn, so its message is gone to instead.
+ * one that is not drawn has its message gone to instead.
  * `false` when neither is on screen.
  */
 function locateInTranscript(root: Element | null, block: ConversationBlock): boolean {

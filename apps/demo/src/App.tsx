@@ -347,9 +347,8 @@ function App() {
         // load.
         //
         // Hoisted to the end of the turn, and only once the turn is done. Both
-        // halves matter: the Checklist Assistant delegates this call to a
-        // sub-agent, so the step renders inside a block that is collapsed by
-        // default and a button in there would never be found.
+        // halves matter: the step renders inside a section that is collapsed by
+        // default, and a button in there would never be found.
         //
         // A custom control instead of the built-in button. `payload` is the
         // checklist itself, so the label can name what it will open rather than

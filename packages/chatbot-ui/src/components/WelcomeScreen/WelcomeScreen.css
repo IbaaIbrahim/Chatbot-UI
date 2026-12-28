@@ -85,31 +85,20 @@
     gap: 6px;
     padding: 3px 12px;
     border-radius: var(--cb-radius-full, 9999px);
-    background-color: #f0fdf4;
-    border: 1px solid #bbf7d0;
-    font-size: 11.5px;
-    font-weight: 500;
-    color: #166534;
-    transition: background-color 0.15s, border-color 0.15s;
-    user-select: none;
-}
-
-[data-theme='dark'] .cb-welcome-privacy-badge,
-.cb-chat-container:not([data-theme='light']) .cb-welcome-privacy-badge {
     background-color: rgba(34, 197, 94, 0.1);
     border: 1px solid rgba(34, 197, 94, 0.25);
-    color: #86efac;
+    font-size: 11.5px;
+    font-weight: 500;
+    /* The first is for a browser without light-dark(). */
+    color: var(--cb-status-success);
+    color: light-dark(#166534, #86efac);
+    transition: background-color 0.15s, border-color 0.15s;
+    user-select: none;
 }
 
 .cb-privacy-icon {
     display: flex;
     align-items: center;
-    color: #16a34a;
-}
-
-[data-theme='dark'] .cb-privacy-icon,
-.cb-chat-container:not([data-theme='light']) .cb-privacy-icon {
-    color: #4ade80;
 }
 
 /* Compact / Sidebar Suggestions List (Mockup 3: Sleek, Flat rows) */
@@ -151,37 +140,23 @@
     flex-shrink: 0;
 }
 
+/* Each hue twice: the first, for a browser without light-dark(), is seen in both themes. */
 .cb-suggestion-icon-badge.cb-icon-pin {
-    background-color: rgba(168, 85, 247, 0.12);
-    color: #7c3aed;
+    background-color: rgba(168, 85, 247, 0.16);
+    color: #8b5cf6;
+    color: light-dark(#7c3aed, #c084fc);
 }
 
 .cb-suggestion-icon-badge.cb-icon-clipboard {
-    background-color: rgba(59, 130, 246, 0.12);
-    color: #0284c7;
+    background-color: rgba(59, 130, 246, 0.16);
+    color: #3b82f6;
+    color: light-dark(#0284c7, #60a5fa);
 }
 
 .cb-suggestion-icon-badge.cb-icon-message {
-    background-color: rgba(124, 58, 237, 0.12);
+    background-color: rgba(124, 58, 237, 0.16);
     color: #6366f1;
-}
-
-[data-theme='dark'] .cb-suggestion-icon-badge.cb-icon-pin,
-.cb-chat-container:not([data-theme='light']) .cb-suggestion-icon-badge.cb-icon-pin {
-    background-color: rgba(168, 85, 247, 0.2);
-    color: #c084fc;
-}
-
-[data-theme='dark'] .cb-suggestion-icon-badge.cb-icon-clipboard,
-.cb-chat-container:not([data-theme='light']) .cb-suggestion-icon-badge.cb-icon-clipboard {
-    background-color: rgba(59, 130, 246, 0.2);
-    color: #60a5fa;
-}
-
-[data-theme='dark'] .cb-suggestion-icon-badge.cb-icon-message,
-.cb-chat-container:not([data-theme='light']) .cb-suggestion-icon-badge.cb-icon-message {
-    background-color: rgba(124, 58, 237, 0.2);
-    color: #a5b4fc;
+    color: light-dark(#6366f1, #a5b4fc);
 }
 
 .cb-suggestion-text {

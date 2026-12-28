@@ -1,0 +1,264 @@
+/* The row of a call that works through another session, what a suggested one looks like,
+   what another chat wrote or answered, and the bar above a session that is opened. */
+
+.cb-session-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-3);
+    max-width: 440px;
+    box-sizing: border-box;
+    margin-block: var(--cb-space-2);
+    padding: 10px var(--cb-space-3);
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: var(--cb-surface-hover);
+    color: var(--cb-text-primary);
+    font-size: var(--cb-text-sm);
+    line-height: 1.4;
+}
+
+.cb-session-card.is-link {
+    transition: var(--cb-transition-state);
+}
+
+.cb-session-card.is-link:hover {
+    border-color: var(--cb-border-strong);
+}
+
+/* As wide as its words, so it stands at the row's start also when its language is
+   written the other way than the chat's. What follows it goes to the end. */
+.cb-session-card-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-session-card-title + * {
+    margin-inline-start: auto;
+}
+
+:root button.cb-session-card-title {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+/* The whole row is the button's. */
+button.cb-session-card-title::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 11px;
+}
+
+:root button.cb-session-card-title:focus-visible {
+    outline: none;
+}
+
+button.cb-session-card-title:focus-visible::after {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
+.cb-session-card-state {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 6px;
+    color: var(--cb-text-secondary);
+    font-size: var(--cb-text-xs);
+}
+
+.cb-session-card.is-waiting .cb-session-card-state {
+    color: var(--cb-accent-strong);
+    font-weight: 600;
+}
+
+.cb-session-card.is-failed .cb-session-card-state {
+    color: var(--cb-status-failed);
+}
+
+.cb-session-arrow {
+    display: inline-flex;
+    flex: none;
+    color: var(--cb-text-tertiary);
+}
+
+[dir='rtl'] .cb-session-arrow svg {
+    transform: scaleX(-1);
+}
+
+/* --- One the agent suggests ----------------------------------------------- */
+
+.cb-session-suggestion {
+    max-width: 480px;
+    box-sizing: border-box;
+    margin-block: var(--cb-space-2) var(--cb-space-3);
+    overflow: hidden;
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: 12px;
+    color: var(--cb-text-primary);
+    font-size: var(--cb-text-sm);
+    line-height: 1.45;
+}
+
+.cb-session-suggestion-head {
+    padding: 10px var(--cb-space-4);
+    border-bottom: 1px solid var(--cb-border-subtle);
+    background: var(--cb-surface-hover);
+}
+
+.cb-session-suggestion-body {
+    padding: var(--cb-space-3) var(--cb-space-4);
+    background: var(--cb-surface-raised);
+}
+
+.cb-session-suggestion-title {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+/* Written for the session, so it can be long: its start says what it is about. */
+.cb-session-suggestion-task {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    margin: 2px 0 0;
+    overflow: hidden;
+    color: var(--cb-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.cb-session-suggestion-error {
+    margin-top: var(--cb-space-2);
+    color: var(--cb-status-failed);
+    font-size: var(--cb-text-xs);
+}
+
+.cb-session-suggestion-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--cb-space-2);
+    margin-top: var(--cb-space-3);
+}
+
+:root .cb-session-suggestion-actions button {
+    padding: 5px 10px;
+    border: 0;
+    border-radius: var(--cb-radius-md);
+    background: transparent;
+    color: var(--cb-text-primary);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: var(--cb-transition-state);
+}
+
+:root .cb-session-suggestion-actions button:hover:not(:disabled) {
+    background: var(--cb-surface-hover);
+}
+
+:root .cb-session-suggestion-actions button.is-main,
+:root .cb-session-suggestion-actions button.is-main:hover:not(:disabled) {
+    background: var(--cb-text-primary);
+    color: var(--cb-bg-primary);
+}
+
+:root .cb-session-suggestion-actions button.is-main:hover:not(:disabled) {
+    opacity: 0.88;
+}
+
+:root .cb-session-suggestion-actions button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+:root .cb-session-suggestion-actions button:focus-visible,
+:root .cb-session-answer button:focus-visible,
+:root button.cb-session-message-from:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
+/* --- What another chat wrote, or answered --------------------------------- */
+
+/* One quiet line, as the working between two pieces of an answer is. */
+.cb-session-answer,
+:root .cb-session-answer button {
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    line-height: 1.5;
+}
+
+.cb-session-answer {
+    margin-block: var(--cb-space-3) var(--cb-space-2);
+}
+
+:root .cb-session-answer button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    cursor: pointer;
+    transition: var(--cb-transition-state);
+}
+
+.cb-session-answer button > .cb-bidi {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:root .cb-session-answer button:hover,
+:root button.cb-session-message-from:hover {
+    color: var(--cb-text-primary);
+}
+
+.cb-session-message {
+    margin-block: var(--cb-space-3);
+    padding: var(--cb-space-2) var(--cb-space-3);
+    border-inline-start: 3px solid var(--cb-border-strong);
+    color: var(--cb-text-secondary);
+    font-size: var(--cb-text-sm);
+}
+
+:root .cb-session-message-from {
+    display: block;
+    padding: 0;
+    margin-bottom: var(--cb-space-1);
+    border: 0;
+    background: none;
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    font-weight: 600;
+    text-align: start;
+}
+
+:root button.cb-session-message-from {
+    cursor: pointer;
+}
+
+.cb-session-message-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cb-space-1) var(--cb-space-3);
+    margin: var(--cb-space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--cb-text-xs);
+}

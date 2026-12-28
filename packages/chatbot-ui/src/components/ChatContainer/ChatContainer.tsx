@@ -7,7 +7,11 @@ import { StandingContextDialog } from '../StandingContext/StandingContextDialog'
 import { ArtifactsPanel } from '../Files/ArtifactsPanel';
 import { ConversationFilesPanel } from '../Files/ConversationFilesPanel';
 import { MainChat } from '../MainChat/MainChat';
-import { useChatActions, useChatState, useConfiguredLanguage, useIcons, useLabels } from '../../store/hooks';
+import { MoveToProjectDialog } from '../Projects/MoveToProjectDialog';
+import { ProjectsPanel } from '../Projects/ProjectsPanel';
+import {
+    isViewShown, useChatActions, useChatState, useConfiguredLanguage, useIcons, useLabels,
+} from '../../store/hooks';
 import { useInheritedDirection } from '../../common/direction';
 import {
     ALL_MODES,
@@ -100,7 +104,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
 }) => {
     const isOpen = useChatState(s => s.isOpen);
     const isSidebarOpen = useChatState(s => s.isSidebarOpen);
-    const isArtifactsOpen = useChatState(s => s.isArtifactsPanelOpen);
+    const isViewOpen = useChatState(isViewShown);
     const sidebarEnabled = useChatState(s => s.config.sidebar.enabled);
     const actions = useChatActions();
     const labels = useLabels();
@@ -217,23 +221,25 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     <div className="cb-chat-content">
                         {header === undefined ? <ChatHeader /> : header}
                         {/* The transcript and the composer — or, while
-                            "Artifacts" is chosen, the Artifacts view in their
-                            place, under the header and beside the sidebar.
+                            "Artifacts" or "Projects" is chosen, that view in
+                            their place, under the header and beside the sidebar.
                             Both sit in one cell of the stage, so the view takes
                             exactly their room; the chat stays mounted but
                             hidden, from the eye and from assistive technology,
                             so a draft, an upload under way and the scroll
                             position are there when the user comes back. */}
-                        <div className={`cb-chat-stage${isArtifactsOpen ? ' is-showing-artifacts' : ''}`}>
-                            <div className="cb-chat-view" aria-hidden={isArtifactsOpen || undefined}>
+                        <div className={`cb-chat-stage${isViewOpen ? ' is-showing-view' : ''}`}>
+                            <div className="cb-chat-view" aria-hidden={isViewOpen || undefined}>
                                 {children ?? <MainChat />}
                                 {footer && <div className="cb-chat-footer">{footer}</div>}
                             </div>
                             <ArtifactsPanel />
+                            <ProjectsPanel />
                         </div>
                         {/* Over the chat column only, so fullscreen's inline
                             sidebar stays beside it. */}
                         <ConversationFilesPanel />
+                        <MoveToProjectDialog />
                     </div>
                 </div>
                 <CreditUsageDialog />

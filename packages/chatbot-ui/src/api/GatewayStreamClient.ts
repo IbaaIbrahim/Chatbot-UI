@@ -1,10 +1,14 @@
 import { StreamChatClient, StreamEvent, StreamOutcome } from './StreamClient';
 import { ConversationClient } from './ConversationClient';
 import {
+    ChatSessions,
     ConversationDetail,
     ConversationListFilters,
     ConversationListResponse,
     ConversationSummary,
+    Project,
+    ProjectDraft,
+    ProjectListResponse,
     SendMessageOptions,
     StandingEntry,
     StandingEntryChanges,
@@ -205,12 +209,15 @@ const REPLAY_SETTLE_MS = 1000;
 
 /**
  * The tool names the platform keeps for itself (``RESERVED_CLIENT_TOOL_NAMES``,
- * platform ADR-024 and ADR-025): the Gateway refuses a job whose
+ * platform ADR-024 to ADR-026): the Gateway refuses a job whose
  * ``client_tools`` names one (422 ``INVALID_CLIENT_TOOLS``), so one stray
  * registration would fail every message. Such a tool is left out of
  * ``client_tools``, with a warning.
  */
-const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['tool_search', 'load_skill', 'read_file', 'run_sub_agent']);
+const PLATFORM_RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([
+    'tool_search', 'load_skill', 'read_file', 'send_user_file',
+    'start_session', 'send_message', 'search_session_transcripts', 'read_session',
+]);
 
 /**
  * How much of a thrown error's message reaches the model. Enough to say what
@@ -272,10 +279,9 @@ function describeHttpFailure(status: number, body: string): Error {
  * One conversation's reader, and the credential that can re-open it.
  *
  * Keyed by conversation rather than by job because that is what the stream is
- * actually scoped to: every job in a thread — including a sub-agent's — writes
- * to the same three Redis streams, and the token authorises the thread. The job
- * id is carried here only because the tool-result and approval endpoints are
- * addressed by job.
+ * actually scoped to: every turn of a thread writes to the same three Redis
+ * streams, and the token authorises the thread. The job id says which turn is
+ * read, and is what the tool-result and approval endpoints are addressed by.
  */
 interface StreamSession {
     conversationId: string;
@@ -289,8 +295,6 @@ interface StreamSession {
     abort: AbortController | null;
     /** Bumped whenever this conversation's reader is replaced. */
     generation: number;
-    /** This turn's job plus every sub-agent child it announced. */
-    knownJobIds: Set<string>;
     /** In-memory only — a mid-connection reconnect cursor, never persisted. */
     lastEventId: string | null;
     /** Steps whose previewer has already fired, so a replay does not re-fire it. */
@@ -332,7 +336,7 @@ interface StreamSession {
     historyEndsAt: number | null;
 }
 
-/** What names a turn between this browser's tabs. The mint time is the turn's own, kept over a reload and a handoff. */
+/** What names a turn between this browser's tabs. The mint time is the turn's own, kept over a reload. */
 const turnKeyOf = (session: StreamSession): string => `${session.conversationId}.${session.openedAtMs}`;
 
 /** The part of a session that survives a page load. */
@@ -402,6 +406,8 @@ export class GatewayStreamClient implements StreamChatClient {
     private hostContext: HostContext | HostContextProvider | null;
     /** Sent as `block_languages`; see {@link setBlockLanguages}. */
     private blockLanguages: string[] = [];
+    /** Sent as `project_id`; see {@link setProjectId}. */
+    private projectId: string | null = null;
     private conversationClient: ConversationClient;
 
     /**
@@ -424,15 +430,11 @@ export class GatewayStreamClient implements StreamChatClient {
     /**
      * One reader per conversation — the whole of change (b).
      *
-     * This used to be a single ``AbortController`` slot and a single
-     * ``currentJobId``, and both were wrong in the same way. Sending in one
+     * This used to be a single ``AbortController`` slot, and sending in one
      * conversation aborted whichever reader was open, while *switching*
      * conversations aborted nothing at all, so the thread the user left kept
      * reading and kept firing the host app's client-tool callbacks into a UI
-     * showing something else. And one ambient job id meant every sub-agent's
-     * tool result and approval was posted against the parent job, which the
-     * orchestrator drops — after the gateway has already answered 202, so the
-     * browser saw success while the child hung until its TTL.
+     * showing something else.
      *
      * Keeping the invariant here rather than in the caller: every path that
      * opens a reader goes through {@link _openSession}, so "one conversation,
@@ -478,7 +480,6 @@ export class GatewayStreamClient implements StreamChatClient {
                 openedAtMs: turn.openedAtMs,
                 abort: null,
                 generation: 0,
-                knownJobIds: new Set([turn.jobId]),
                 lastEventId: null,
                 previewedStepUuids: new Set(),
                 settledStepUuids: new Set(),
@@ -843,7 +844,6 @@ export class GatewayStreamClient implements StreamChatClient {
             openedAtMs: opts.openedAtMs ?? Date.now(),
             abort: new AbortController(),
             generation: (existing?.generation ?? 0) + 1,
-            knownJobIds: new Set([jobId]),
             lastEventId: null,
             // Carried over, not reset. Switching away from a conversation and
             // back re-opens its reader, which replays the turn — and without
@@ -1041,9 +1041,6 @@ export class GatewayStreamClient implements StreamChatClient {
                     }
                 }
             }
-            if (Array.isArray(job.sub_agent_jobs)) {
-                this._indexJobsSteps(job.sub_agent_jobs);
-            }
         }
     }
 
@@ -1075,6 +1072,60 @@ export class GatewayStreamClient implements StreamChatClient {
 
     async deleteConversation(id: string): Promise<void> {
         return this.conversationClient.deleteConversation(id);
+    }
+
+    // --- Sessions (platform ADR-026) ---
+    // `getSessions` is what offers a session's state: the provider checks for it.
+
+    /** What the sessions a conversation started are doing, one entry for each call that wrote to one. */
+    async getSessions(conversationId: string): Promise<ChatSessions> {
+        return this.conversationClient.getSessions(conversationId);
+    }
+
+    /** Start the session an agent suggested in this step; the conversation's sessions have it a moment later. */
+    async startSuggestedSession(stepUuid: string): Promise<void> {
+        return this.conversationClient.startSuggestedSession(stepUuid);
+    }
+
+    /** Put a hidden session among the user's chats; resolves to its summary. */
+    async keepConversation(id: string): Promise<ConversationSummary> {
+        return this.conversationClient.keepConversation(id);
+    }
+
+    // --- Projects (platform ADR-026 §8) ---
+    // `listProjects` is what offers them, once the host turned them on.
+
+    /** Put a conversation in a project, or with `null` in none; resolves to its summary. */
+    async moveConversation(id: string, projectUuid: string | null): Promise<ConversationSummary> {
+        return this.conversationClient.moveConversation(id, projectUuid);
+    }
+
+    async listProjects(offset: number, limit: number): Promise<ProjectListResponse> {
+        return this.conversationClient.listProjects(offset, limit);
+    }
+
+    async getProject(uuid: string): Promise<Project> {
+        return this.conversationClient.getProject(uuid);
+    }
+
+    async createProject(draft: ProjectDraft): Promise<Project> {
+        return this.conversationClient.createProject(draft);
+    }
+
+    async updateProject(uuid: string, changes: Partial<ProjectDraft>): Promise<Project> {
+        return this.conversationClient.updateProject(uuid, changes);
+    }
+
+    async deleteProject(uuid: string): Promise<void> {
+        return this.conversationClient.deleteProject(uuid);
+    }
+
+    /**
+     * The project a new chat starts in, or `null` for none. Sent with every message: the
+     * platform reads it only for the first, as a chat that exists is in the one it is in.
+     */
+    setProjectId(projectUuid: string | null): void {
+        this.projectId = projectUuid;
     }
 
     /** The signed-in user's own allowance — what the "Credit usage" view shows. */
@@ -1174,6 +1225,10 @@ export class GatewayStreamClient implements StreamChatClient {
         const invokedSkill = options?.invokedSkill?.trim();
         if (invokedSkill) {
             body.append('invoked_skill', invokedSkill);
+        }
+
+        if (this.projectId) {
+            body.append('project_id', this.projectId);
         }
 
         let jobResponse: Response;
@@ -1478,93 +1533,36 @@ export class GatewayStreamClient implements StreamChatClient {
 
                     firstFrameSeen = true;
 
-                    // Parsed once, here, because three separate places below need
-                    // it — which job was announced, what an error said, and what
-                    // the caller is handed. An unparseable payload is an empty
-                    // one: every reader below checks the field it wants.
+                    // Parsed once, here, because several places below need it. An
+                    // unparseable payload is an empty one: every reader below
+                    // checks the field it wants.
                     let payload: any = {};
                     if (event.payload_json) {
                         try { payload = JSON.parse(event.payload_json); } catch { }
                     }
 
-                    // Which jobs belong to this turn. A delegated child is
-                    // announced before it can publish anything, so adding it
-                    // here is always in time. Only when a job of this turn
-                    // announces it: another tab's turn in the same conversation
-                    // shares the stream, and its sub-agents are not ours.
-                    if (
-                        event.type === 'sub_agent_started'
-                        && payload.child_job_uuid
-                        && session.knownJobIds.has(String(event.job_uuid ?? session.jobId))
-                    ) {
-                        session.knownJobIds.add(String(payload.child_job_uuid));
-                        // A handoff child takes the turn over: the parent is
-                        // finished and the child is now the job answering the
-                        // user. Anything addressed at "this turn's job" — a stop
-                        // request above all — has to follow it, or pressing stop
-                        // would target a job that has already completed and do
-                        // nothing at all. A *delegated* child does not move it:
-                        // its parent is still the turn and is still cancellable,
-                        // and the server propagates a cancellation down to it.
-                        if (payload.handoff) {
-                            session.jobId = String(payload.child_job_uuid);
-                            this.lastJobIds.set(session.conversationId, session.jobId);
-                            this.persistSession();
-                        }
-                    }
-
-                    // On a resume only, ignore frames from a job that is not
-                    // part of this turn.
-                    //
-                    // A replay starts at the turn's boundary but the stream is
-                    // scoped to the whole conversation, so a *later* turn's
-                    // frames can appear in the same read — and Stream Edge
-                    // decides to close from the frame alone, without regard to
-                    // which job it came from, so a foreign ``end`` would cut this
-                    // replay off mid-turn. The live path is left unfiltered: it
-                    // starts at the tail, where the hazard does not arise.
-                    if (
-                        opts.isResume
-                        && event.job_uuid
-                        && !session.knownJobIds.has(String(event.job_uuid))
-                    ) {
+                    // Another turn's frame is no part of this one. The stream is the
+                    // whole conversation's, and two of its turns can be open at once:
+                    // the platform starts one when a session's answer comes back.
+                    // Stream Edge has sent each connection its own turn alone since
+                    // 2026-12-28; before that, another turn's ``end`` closed it too,
+                    // and the reconnect goes on from here.
+                    if (event.job_uuid && String(event.job_uuid) !== session.jobId) {
                         continue;
                     }
 
                     const frameAt = publishedAt(session.lastEventId);
                     session.watch?.heard(frameAt);
 
-                    // A terminal event ends the *turn* only when it says so.
-                    // Several jobs now share one conversation-scoped stream, and
-                    // a delegated sub-agent finishing is not the turn finishing —
-                    // its parent is still running and about to receive the
-                    // result. Closing here would cut the user off mid-turn.
-                    //
-                    // The field is absent on everything that predates
-                    // sub-agents, and absent means "closes", so nothing changes
-                    // for a stream with one job in it.
-                    const terminatesStream = event.terminates_stream !== 'false';
-
                     if (event.type === 'end') {
-                        if (terminatesStream) {
-                            // The turn is over, so there is nothing left to
-                            // resume — drop the credential rather than offer to
-                            // replay a finished answer.
-                            this._closeSession(session);
-                            return 'completed';
-                        }
-                        continue;
+                        // The turn is over, so there is nothing left to resume —
+                        // drop the credential rather than offer to replay a
+                        // finished answer.
+                        this._closeSession(session);
+                        return 'completed';
                     }
 
                     if (event.type === 'error') {
-                        if (!terminatesStream) {
-                            // A sub-agent failed. Its parent is told through its
-                            // own resume path and decides what to say about it;
-                            // surfacing it here would report someone else's
-                            // failure as the turn's.
-                            console.warn('[GatewayStreamClient] sub-agent job failed', event.job_uuid);
-                            continue;
-                        }
                         this._closeSession(session);
                         // A stop for credits in the chat's own words. Any other: the
                         // platform's reason as it gave it; without one, the label.
@@ -1596,7 +1594,7 @@ export class GatewayStreamClient implements StreamChatClient {
                     // interactive form — see _handleClientToolCall). A call
                     // another tab answers is only drawn.
                     const runsElsewhere = event.type === 'client_tool_call'
-                        && this._runsElsewhere(session, event, payload);
+                        && this._runsElsewhere(session, payload);
                     if (event.type === 'client_tool_call' && !runsElsewhere) {
                         this._onClientToolCall(session, event, payload, opts);
                     }
@@ -1655,7 +1653,7 @@ export class GatewayStreamClient implements StreamChatClient {
      * Build a job's ``client_tools`` payload from registered client tools that
      * carry an inline ``definition``. Shape matches the gateway contract
      * (platform ADR-024 §7): ``{ name, description, input_schema,
-     * requires_approval, share_with_sub_agents, defer_loading }`` per tool.
+     * requires_approval, defer_loading }`` per tool.
      *
      * Entries without a ``definition`` are omitted on purpose: those are
      * backend-registered tools whose schema already lives in ``quota.tools``, and
@@ -1667,7 +1665,6 @@ export class GatewayStreamClient implements StreamChatClient {
         description: string;
         input_schema: Record<string, any>;
         requires_approval: boolean;
-        share_with_sub_agents: boolean;
         defer_loading: boolean;
     }> {
         const advertised: Array<[string, ClientToolConfig]> = [];
@@ -1686,7 +1683,6 @@ export class GatewayStreamClient implements StreamChatClient {
             // Always sent explicitly rather than left to the server default,
             // so a spec read in isolation states its own gate.
             requires_approval: config.definition!.requires_approval ?? false,
-            share_with_sub_agents: config.definition!.share_with_sub_agents ?? false,
             // Deferred: out of the model's context until the platform's
             // ``tool_search`` finds it (ADR-024 §6).
             defer_loading: config.definition!.defer_loading ?? false,
@@ -1747,16 +1743,13 @@ export class GatewayStreamClient implements StreamChatClient {
     /**
      * Whether a client tool call belongs to another tab.
      *
-     * Every tab reading a conversation gets every call made in it, so without
-     * this a call would run once per tab: twice the side effect in the host
-     * application, although the gateway takes only the first answer. The tab
-     * that sent the turn is the one that answers. So a tab that follows runs
-     * nothing but the questionnaire, and a tab reading its own turn leaves alone
-     * a call from a turn it did not send.
+     * Every tab reading a turn gets every call made in it, so without this a call
+     * would run once per tab: twice the side effect in the host application,
+     * although the gateway takes only the first answer. The tab that sent the turn
+     * is the one that answers. So a tab that follows runs nothing but the
+     * questionnaire.
      */
-    private _runsElsewhere(session: StreamSession, event: any, payload: any): boolean {
-        const isOtherTurn = event.job_uuid && !session.knownJobIds.has(String(event.job_uuid));
-        if (isOtherTurn) return true;
+    private _runsElsewhere(session: StreamSession, payload: any): boolean {
         return session.follows && payload?.tool_slug !== QUESTIONNAIRE_TOOL_SLUG;
     }
 
@@ -1879,15 +1872,8 @@ export class GatewayStreamClient implements StreamChatClient {
             };
         }
 
-        // The job that made this call, not whichever job opened the stream.
-        //
-        // A conversation-scoped stream carries a delegated sub-agent's frames
-        // too, and a sub-agent's ``client_tool_call`` is tagged with the child's
-        // uuid. Answering against the parent looked like it worked — the gateway
-        // checks only that the caller owns the job it named and returns 202 —
-        // but the orchestrator resolves the step's real owner, sees the mismatch
-        // and drops the message, so the child stayed suspended until its TTL
-        // with nothing on screen to say so.
+        // The job that made this call: the orchestrator drops an answer that
+        // claims any other, after the gateway has already accepted it.
         const jobId: string | null = event?.job_uuid ?? session.jobId ?? null;
         if (!jobId || !step_uuid) return;
 
@@ -1915,8 +1901,11 @@ export class GatewayStreamClient implements StreamChatClient {
     async cancelTurn(conversationId?: string): Promise<void> {
         const target = conversationId ?? this.conversationId;
         const jobId = target ? this.sessions.get(target)?.jobId : null;
-        if (!jobId) return;
+        if (jobId) await this.cancelJob(jobId);
+    }
 
+    /** Ask the server to stop one turn, whichever conversation it is in: a session's by its `ChatSession.job_uuid`. */
+    async cancelJob(jobId: string): Promise<void> {
         const response = await netFetch(
             `${this.gatewayUrl}/v1/user/jobs/${jobId}/cancel`,
             {
@@ -1973,12 +1962,11 @@ export class GatewayStreamClient implements StreamChatClient {
         reason?: string,
         jobId?: string,
     ): Promise<void> {
-        // ``jobId`` is the job whose ``approval_request`` frame this answers.
-        // The orchestrator binds an approval to its own job and drops a verdict
-        // claiming a different one, so a gate opened inside a sub-agent can only
-        // be settled against the child — the same routing defect as a client
-        // tool result. The session's job is the fallback for a caller that did
-        // not keep the frame's job id.
+        // ``jobId`` is the job whose ``approval_request`` this answers. The
+        // orchestrator binds an approval to its own job and drops a verdict
+        // claiming a different one, so a session's can only be settled against its
+        // own turn. The open turn's job is the fallback for a caller that did not
+        // keep the frame's job id.
         const target =
             jobId
             ?? this.sessions.get(this.conversationId ?? '')?.jobId

@@ -3,6 +3,7 @@ import { useSyncExternalStoreWithSelector } from 'use-sync-external-store/shim/w
 import { DEFAULT_CHATBOT_CONFIG } from '../common/chatbotConfig';
 import type { ChatbotConfig, ResolvedChatbotConfig, ResolvedMarkdownConfig } from '../common/chatbotConfig';
 import type { StorageClient } from '../api/StorageClient';
+import type { ChatSession } from '../api/types';
 import type { ChatIcons } from '../common/icons';
 import type { ChatLabels } from '../common/labels';
 import { createChatFormat, formattingLocale, type ChatFormat } from '../common/i18n';
@@ -53,6 +54,10 @@ export function useChatState<Selected>(
     const { store } = useChatRuntime();
     return useSyncExternalStoreWithSelector(store.subscribe, store.getState, store.getState, selector, isEqual);
 }
+
+/** Whether a view stands in the chat's place: "Artifacts", or "Projects". For {@link useChatState}. */
+export const isViewShown = (snapshot: ChatSnapshot): boolean =>
+    snapshot.isArtifactsPanelOpen || snapshot.projectsView !== null;
 
 /** Do anything the chat can do — open it, send a message, star a thread — from anywhere under the provider. */
 export function useChatActions(): ChatActions {
@@ -206,11 +211,25 @@ function useOptionalSlice<Selected>(selector: (snapshot: Partial<ChatSnapshot>) 
 }
 
 const selectActiveConversationId = (snapshot: Partial<ChatSnapshot>) => snapshot.activeConversationId ?? null;
+const selectSessions = (snapshot: Partial<ChatSnapshot>) => snapshot.sessions;
 const selectStorageClient = (snapshot: Partial<ChatSnapshot>) => snapshot.storageClient ?? null;
 
 /** The open conversation's id, or `null` — also outside a provider. */
 export function useActiveConversationId(): string | null {
     return useOptionalSlice(selectActiveConversationId);
+}
+
+/** What the session a call wrote to is doing, by the call's step; `null` before it is known, and outside a provider. */
+export function useSession(stepUuid: string): ChatSession | null {
+    return useOptionalSlice(selectSessions)?.find(session => session.step_uuid === stepUuid) ?? null;
+}
+
+const selectCanSend = ({ isThinking, isResuming, pendingQuestions, credits }: Partial<ChatSnapshot>) =>
+    !isThinking && !isResuming && !pendingQuestions && credits?.can_run !== false;
+
+/** Whether the user can send a message now: no turn runs on this page, none asks them something, and they have credits. */
+export function useCanSend(): boolean {
+    return useOptionalSlice(selectCanSend);
 }
 
 /**

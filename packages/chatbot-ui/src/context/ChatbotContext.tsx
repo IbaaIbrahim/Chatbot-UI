@@ -7,8 +7,10 @@ import { BlobUrlCache } from '../common/blobCache';
 import { useStreamChat, UseStreamChatOptions } from '../hooks/useStreamChat';
 import { collectPendingApprovals, useConversations } from '../hooks/useConversations';
 import type { MessageProps } from '../components/MessageBubble/MessageBubble';
-import { isStepSettled } from '../hooks/subAgentSteps';
+import { isStepSettled } from '../hooks/messageSteps';
+import { useProjects } from '../hooks/useProjects';
 import { useRefreshEvery } from '../hooks/useRefreshEvery';
+import { useSessions } from '../hooks/useSessions';
 import { isClientTool } from '../common/toolConfig';
 import type { ToolCallContext, ToolConfig } from '../common/toolConfig';
 import { findPendingClientToolCalls, isQuestionnaire, type PendingClientToolCall } from '../common/pendingCalls';
@@ -37,6 +39,7 @@ import type {
     ChatServices,
     ChatSnapshot,
     ComposerControl,
+    OpenedSession,
 } from '../store/types';
 
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
@@ -54,6 +57,10 @@ const TITLE_REFRESH_DELAYS_MS = [3000, 8000];
 
 /** How often a user with no credits left is asked about again while the chat is in view. */
 const CREDITS_RECHECK_SECONDS = 30;
+
+/** How often, and how far apart, the sessions are read for one that was just started. */
+const START_READS = 10;
+const START_READ_PAUSE_MS = 1000;
 
 const CONFIG_GROUPS = ['icons', 'header', 'composer', 'sidebar', 'greeting', 'markdown'] as const;
 const CONFIG_LISTS = ['suggestions', 'quickActions', 'featureCards'] as const;
@@ -98,7 +105,8 @@ function layersEqual(left: ChatbotConfig, right: ChatbotConfig): boolean {
         && labelMapsEqual(left.labels, right.labels)
         && translationsEqual(left.translations, right.translations)
         && CONFIG_LISTS.every(list => Object.is(left[list], right[list]))
-        && Object.is(left.language, right.language);
+        && Object.is(left.language, right.language)
+        && Object.is(left.projects, right.projects);
 }
 
 interface OverrideLayer {
@@ -449,16 +457,13 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         getLanguage,
     });
 
+    const isBusy = isThinking || isResuming;
+
     // Answered in another tab: the form goes, as there is nothing left to answer.
     const pendingStepUuid = pendingQuestionnaire?.stepUuid;
     useEffect(() => {
         if (pendingStepUuid && isStepSettled(messages, pendingStepUuid)) setPendingQuestionnaire(null);
     }, [messages, pendingStepUuid]);
-
-    const usageSummary = useMemo(
-        () => summarizeUsage(messages, isThinking || isResuming),
-        [messages, isThinking, isResuming]
-    );
 
     // --- Conversations ---
     const {
@@ -480,8 +485,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         deleteConversation,
         setStarred,
         renameConversation,
+        keepConversation,
+        moveConversation,
         searchConversations,
+        findConversations,
     } = useConversations(gateway, storageApiUrl, { getLabels, getLanguage });
+    const currentConversationId = activeConversationId || gateway?.getConversationId?.() || null;
 
     const [staleClientCall, setStaleClientCall] = useState(false);
 
@@ -502,6 +511,33 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         if (sidebarOpenProp === undefined) setInternalSidebarOpen(next);
         onSidebarOpenChange?.(next);
     }, [isSidebarOpen, sidebarOpenProp, onSidebarOpenChange]);
+
+    // --- Sessions: what the ones this chat started are doing (since 6.0) ---
+    const { sessions, turns, refreshSessions } = useSessions({
+        gateway,
+        conversationId: currentConversationId,
+        messages,
+        isOpen,
+        isBusy,
+    });
+    const [openedSession, setOpenedSession] = useState<OpenedSession | null>(null);
+
+    // --- Projects: the view, and the one the open chat is in (since 6.0) ---
+    const {
+        canUseProjects,
+        projectsView,
+        setProjectsView,
+        chatProject,
+        setChatProject,
+        movingConversation,
+        setMovingConversation,
+        projects,
+    } = useProjects({ gateway, isOn: resolvedConfig.projects, refreshConversations: fetchConversations });
+
+    const usageSummary = useMemo(
+        () => summarizeUsage(messages, isBusy, sessions),
+        [messages, isBusy, sessions]
+    );
 
     // --- Credit usage: the user's own allowance, read when the dialog opens ---
     const [isCreditUsageOpen, setCreditUsageOpen] = useState(false);
@@ -637,13 +673,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     // turn is what spends it, and the next one may not be admitted.
     const wasBusyRef = useRef(false);
     useEffect(() => {
-        const busy = isThinking || isResuming;
-        if (wasBusyRef.current && !busy) {
+        if (wasBusyRef.current && !isBusy) {
             focusComposer();
             if (creditAlertsOn) void refreshCredits();
         }
-        wasBusyRef.current = busy;
-    }, [isThinking, isResuming, focusComposer, creditAlertsOn, refreshCredits]);
+        wasBusyRef.current = isBusy;
+    }, [isBusy, focusComposer, creditAlertsOn, refreshCredits]);
 
     const titleRefreshTimers = useRef<number[]>([]);
     useEffect(() => () => titleRefreshTimers.current.forEach(timer => window.clearTimeout(timer)), []);
@@ -661,6 +696,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
     const sendMessage = useCallback(
         async (text: string, attachedFiles?: AttachedFile[], options?: SendMessageOptions) => {
             const startsThread = !(activeConversationId || gateway?.getConversationId?.());
+            // Writing in a hidden session puts it among the user's chats.
+            setOpenedSession(session => (session?.hidden ? { ...session, hidden: false } : session));
             await sendStreamMessage(text, attachedFiles, options);
             refreshListAfterTurn(startsThread);
         },
@@ -742,30 +779,61 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         ]
     );
 
-    // What is on screen: the conversation's last turn, and its `updated_at` when that
-    // was last compared with the server's.
-    const shownTurnRef = useRef<string | null>(null);
+    // The open conversation's `updated_at` when it was last compared with the server's.
     const comparedRef = useRef<{ id: string; updatedAt: string } | null>(null);
 
     const showConversation = useCallback(
         async (id: string, { messages, detail }: { messages: MessageProps[]; detail: ConversationDetail }) => {
-            shownTurnRef.current = lastTurnOf(detail.jobs)?.uuid ?? null;
             comparedRef.current = { id, updatedAt: detail.updated_at };
             setPendingQuestionnaire(null);
             setStaleClientCall(false);
+            setOpenedSession(detail.started_by || detail.hidden
+                ? { startedBy: detail.started_by ?? null, hidden: Boolean(detail.hidden) }
+                : null);
+            setChatProject(detail.project ?? null);
             loadConversation(messages, collectPendingApprovals(detail.jobs));
             await applyLoadedConversation(id, detail);
         },
-        [loadConversation, applyLoadedConversation]
+        [loadConversation, applyLoadedConversation, setChatProject]
+    );
+
+    const isBusyRef = useRef(false);
+    isBusyRef.current = isBusy;
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
+
+    /** Whether this page draws a turn of the open conversation, or has just sent it. */
+    const isTurnShown = useCallback(
+        (id: string, jobUuid: string) => jobUuid === gateway?.getLastJobId?.(id)
+            || messagesRef.current.some(message => message.jobUuid === jobUuid),
+        [gateway]
     );
 
     /**
-     * Ask what changed elsewhere (`refreshIntervalSeconds`): the list, and the open
-     * conversation when the list says it moved. A turn this page has not shown is then
-     * drawn and followed, as when the conversation is opened.
+     * Draw the open conversation again if it has a turn this page does not show, and
+     * follow that turn, as when the conversation is opened. Never under a live turn:
+     * what came beside it is drawn once it is over.
      */
-    const isBusyRef = useRef(false);
-    isBusyRef.current = isThinking || isResuming;
+    const showNewTurns = useCallback(async (id: string) => {
+        const loaded = await readConversation(id);
+        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
+        comparedRef.current = { id, updatedAt: loaded.detail.updated_at };
+        if (!loaded.detail.jobs.every(job => isTurnShown(id, job.uuid))) await showConversation(id, loaded);
+    }, [gateway, readConversation, isTurnShown, showConversation]);
+
+    // A turn no tab sent: the platform starts one with what a session answered.
+    useEffect(() => {
+        const id = currentConversationId;
+        if (!id || isBusy || turns.every(turn => isTurnShown(id, turn))) return;
+        // It also moved the conversation up the list.
+        showNewTurns(id).then(refreshQuietly)
+            .catch(error => console.error('[ChatbotProvider] could not show a new turn', error));
+    }, [currentConversationId, isBusy, turns, isTurnShown, showNewTurns, refreshQuietly]);
+
+    /**
+     * Ask what changed elsewhere (`refreshIntervalSeconds`): the list, and the open
+     * conversation when the list says it moved.
+     */
     const checkForUpdates = useCallback(async () => {
         const newest = await refreshQuietly();
         const id = gateway?.getConversationId?.() ?? null;
@@ -773,15 +841,8 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         // A turn on this page is already live, and the list is read again when it ends.
         if (!id || !updatedAt || isBusyRef.current) return;
         if (comparedRef.current?.id === id && comparedRef.current.updatedAt === updatedAt) return;
-
-        const loaded = await readConversation(id);
-        if (gateway?.getConversationId?.() !== id || isBusyRef.current) return;
-        comparedRef.current = { id, updatedAt };
-        const last = lastTurnOf(loaded.detail.jobs)?.uuid ?? null;
-        if (last && last !== shownTurnRef.current && last !== gateway?.getLastJobId?.(id)) {
-            await showConversation(id, loaded);
-        }
-    }, [gateway, refreshQuietly, readConversation, showConversation]);
+        await showNewTurns(id);
+    }, [gateway, refreshQuietly, showNewTurns]);
     useRefreshEvery(refreshIntervalSeconds, isOpen && Boolean(gateway), checkForUpdates);
 
     const handleSelectConversation = useCallback(
@@ -805,12 +866,20 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         reset();
         setPendingQuestionnaire(null);
         setStaleClientCall(false);
+        setOpenedSession(null);
+        setChatProject(null);
         // The files panel lists the open conversation's files, and a new chat
         // has none: left open it would show the empty state of a thread that
         // does not exist yet.
         setFilesPanelOpen(false);
         focusComposer();
-    }, [newChat, reset, focusComposer]);
+    }, [newChat, reset, focusComposer, setChatProject]);
+
+    /** Give the chat its column back from the view that stands in its place, "Artifacts" or "Projects". */
+    const showChat = useCallback(() => {
+        setArtifactsPanelOpen(false);
+        setProjectsView(null);
+    }, [setProjectsView]);
 
     /**
      * Reopen the conversation the client points at — the one this tab last had
@@ -834,8 +903,6 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             if (!ok && gateway?.getConversationId?.() === restored) handleNewChat();
         });
     }, [gateway, activeConversationId, handleSelectConversation, handleNewChat]);
-
-    const currentConversationId = activeConversationId || gateway?.getConversationId?.() || null;
 
     const copyConversationId = useCallback(() => {
         if (currentConversationId && navigator.clipboard) {
@@ -894,6 +961,14 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         usageSummary,
         pendingQuestions: pendingQuestionnaire?.questions ?? null,
         staleClientCall,
+
+        sessions,
+        openedSession,
+
+        canUseProjects,
+        projectsView,
+        chatProject,
+        movingConversation,
 
         activeConversationId: currentConversationId,
         conversations,
@@ -966,6 +1041,12 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         return stored;
     };
 
+    const showProjects = (projectId: string | null) => {
+        setFilesPanelOpen(false);
+        setArtifactsPanelOpen(false);
+        setProjectsView({ projectId });
+    };
+
     const actionsNow: ChatActions = {
         open: () => setOpen(true),
         close: () => setOpen(false),
@@ -983,16 +1064,17 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         },
         openStandingContext: () => setStandingContextOpen(true),
         closeStandingContext: () => setStandingContextOpen(false),
-        // One at a time: the files panel covers the chat, the Artifacts view
-        // takes its place, and the view can open a conversation the files
-        // panel would then describe.
+        // One at a time: the files panel covers the chat, the Artifacts and the
+        // Projects view take its place, and a view can open a conversation the
+        // files panel would then describe.
         openFiles: () => {
-            setArtifactsPanelOpen(false);
+            showChat();
             setFilesPanelOpen(true);
         },
         closeFiles: () => setFilesPanelOpen(false),
         openArtifacts: () => {
             setFilesPanelOpen(false);
+            setProjectsView(null);
             setArtifactsPanelOpen(true);
             // Counted, so "Artifacts" chosen while it already shows takes the
             // view back to its list (an artifact may be open) and focus to it.
@@ -1036,17 +1118,54 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         rejectApproval,
         submitQuestionnaire,
 
+        startSession: async (stepUuid) => {
+            if (!gateway?.startSuggestedSession) throw new Error('This client cannot start a session.');
+            await gateway.startSuggestedSession(stepUuid);
+            // Accepted, and written a moment later.
+            for (let read = 0; read < START_READS; read += 1) {
+                const started = await refreshSessions();
+                if (started?.some(session => session.step_uuid === stepUuid)) return;
+                await new Promise(resolve => window.setTimeout(resolve, START_READ_PAUSE_MS));
+            }
+            throw new Error('The session did not start.');
+        },
+        keepSession: async (conversationId) => {
+            await keepConversation(conversationId);
+            if (conversationId === currentConversationId) {
+                setOpenedSession(session => session && { ...session, hidden: false });
+            }
+            events.emit('conversation.kept', { conversationId });
+            await refreshSessions();
+        },
+
+        openProjects: () => showProjects(null),
+        openProject: projectId => showProjects(projectId),
+        closeProjects: () => setProjectsView(null),
+        newProjectChat: project => {
+            showChat();
+            handleNewChat();
+            setChatProject({ uuid: project.uuid, title: project.title });
+            events.emit('conversation.created', {});
+        },
+        chooseProject: conversation => setMovingConversation(conversation),
+        closeChooseProject: () => setMovingConversation(null),
+        moveConversation: async (conversationId, projectId) => {
+            const moved = await moveConversation(conversationId, projectId);
+            if (conversationId === currentConversationId) setChatProject(moved.project ?? null);
+            events.emit('conversation.moved', { conversationId, projectId });
+        },
+
         // A new chat, a conversation picked or a prompt put in the composer
         // is a chat the user wants to see: the Artifacts view, which stands
         // in its place (2026-10-14), gives the column back — from the
         // sidebar, the header or a host's own button alike.
         newChat: () => {
-            setArtifactsPanelOpen(false);
+            showChat();
             handleNewChat();
             events.emit('conversation.created', {});
         },
         selectConversation: async (conversationId) => {
-            setArtifactsPanelOpen(false);
+            showChat();
             const selected = await handleSelectConversation(conversationId);
             if (selected) events.emit('conversation.selected', { conversationId });
             return selected;
@@ -1064,6 +1183,7 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
             events.emit('conversation.renamed', { conversationId, title: title.trim() });
         },
         searchConversations,
+        findConversations: title => findConversations(title, chatProject?.uuid ?? null),
         refreshConversations: fetchConversations,
         loadMoreConversations: loadMore,
         copyConversationId,
@@ -1074,9 +1194,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         focusComposer,
         setComposerText: (text) => {
             composerRef.current?.setText(text);
-            if (isArtifactsPanelOpen) {
+            if (isArtifactsPanelOpen || projectsView) {
                 // Hidden behind the view until the next render: focus once it is back.
-                setArtifactsPanelOpen(false);
+                showChat();
                 focusComposer();
             } else {
                 composerRef.current?.focus();
@@ -1090,7 +1210,9 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
         setMcpServerEnabled,
         manageMcpServers: () => mcpServersAdapter?.onManage?.(),
     };
-    const servicesNow: ChatServices = { fetchAuthenticatedUrl, getFileDownloadUrl, fetchCredits, standingContext };
+    const servicesNow: ChatServices = {
+        fetchAuthenticatedUrl, getFileDownloadUrl, fetchCredits, standingContext, projects,
+    };
 
     // Read through refs by the stable runtime below, so a caller holding an
     // action from an earlier render still acts on the current state.
@@ -1114,6 +1236,14 @@ export const ChatbotProvider: React.FC<ChatbotProviderProps> = ({
                 create: draft => latestServices.current.standingContext.create(draft),
                 update: (uuid, changes) => latestServices.current.standingContext.update(uuid, changes),
                 remove: uuid => latestServices.current.standingContext.remove(uuid),
+            },
+            projects: {
+                list: (offset, limit) => latestServices.current.projects.list(offset, limit),
+                get: uuid => latestServices.current.projects.get(uuid),
+                chats: (uuid, offset, limit) => latestServices.current.projects.chats(uuid, offset, limit),
+                create: draft => latestServices.current.projects.create(draft),
+                update: (uuid, changes) => latestServices.current.projects.update(uuid, changes),
+                remove: uuid => latestServices.current.projects.remove(uuid),
             },
         },
         overrides: {
@@ -1195,12 +1325,22 @@ function delegateActions(latest: React.MutableRefObject<ChatActions>): ChatActio
         confirmApproval: approvalUuid => latest.current.confirmApproval(approvalUuid),
         rejectApproval: approvalUuid => latest.current.rejectApproval(approvalUuid),
         submitQuestionnaire: formatted => latest.current.submitQuestionnaire(formatted),
+        startSession: stepUuid => latest.current.startSession(stepUuid),
+        keepSession: conversationId => latest.current.keepSession(conversationId),
+        openProjects: () => latest.current.openProjects(),
+        openProject: projectId => latest.current.openProject(projectId),
+        closeProjects: () => latest.current.closeProjects(),
+        newProjectChat: project => latest.current.newProjectChat(project),
+        chooseProject: conversation => latest.current.chooseProject(conversation),
+        closeChooseProject: () => latest.current.closeChooseProject(),
+        moveConversation: (id, projectId) => latest.current.moveConversation(id, projectId),
         newChat: () => latest.current.newChat(),
         selectConversation: id => latest.current.selectConversation(id),
         deleteConversation: id => latest.current.deleteConversation(id),
         setConversationStarred: (id, starred) => latest.current.setConversationStarred(id, starred),
         renameConversation: (id, title) => latest.current.renameConversation(id, title),
         searchConversations: query => latest.current.searchConversations(query),
+        findConversations: title => latest.current.findConversations(title),
         refreshConversations: () => latest.current.refreshConversations(),
         loadMoreConversations: () => latest.current.loadMoreConversations(),
         copyConversationId: () => latest.current.copyConversationId(),

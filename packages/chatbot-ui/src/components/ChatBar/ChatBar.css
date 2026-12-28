@@ -1,0 +1,75 @@
+/* Above the transcript: the project the chat is in, and the chat a session came from. */
+
+.cb-chat-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cb-space-3);
+    padding: var(--cb-space-1) var(--cb-space-4);
+    border-bottom: 1px solid var(--cb-border-subtle);
+}
+
+.cb-chat-bar-links {
+    display: flex;
+    align-items: center;
+    gap: var(--cb-space-4);
+    min-width: 0;
+}
+
+:root .cb-chat-bar-link,
+:root .cb-chat-bar-keep {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px var(--cb-space-2);
+    border: 1px solid var(--cb-border-subtle);
+    border-radius: var(--cb-radius-md);
+    background: transparent;
+    color: var(--cb-text-secondary);
+    font-family: inherit;
+    font-size: var(--cb-text-xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: var(--cb-transition-state);
+}
+
+:root .cb-chat-bar-link {
+    border-color: transparent;
+    padding-inline: 0;
+}
+
+:root .cb-chat-bar-link:hover,
+:root .cb-chat-bar-keep:hover {
+    color: var(--cb-text-primary);
+}
+
+:root .cb-chat-bar-keep:hover {
+    background: var(--cb-surface-hover);
+}
+
+:root .cb-chat-bar-link:focus-visible,
+:root .cb-chat-bar-keep:focus-visible {
+    outline: 2px solid var(--cb-focus-ring);
+    outline-offset: 2px;
+}
+
+.cb-chat-bar-link span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-chat-bar-link svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+}
+
+.cb-chat-bar-keep {
+    flex: none;
+}
+
+[dir='rtl'] .cb-chat-bar-back svg {
+    transform: scaleX(-1);
+}

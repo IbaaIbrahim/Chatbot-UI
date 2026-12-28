@@ -10,8 +10,6 @@ import {
     PendingApproval,
     UsageFigures,
     ContextFigures,
-    RunUsage,
-    TreeFigures,
 } from '../api/types';
 import { MessageProps, MessageStep, type LocalizedText } from '../components/MessageBubble/MessageBubble';
 import { describeApprovalRequest } from './useStreamChat';
@@ -24,6 +22,7 @@ import { creditStopLabel } from '../common/creditStop';
 import { invokedSkillOf } from '../common/skills';
 import { settledToolStatus } from '../api/toolOutput';
 import type { ConversationSearch } from '../store/types';
+import { withNextPage } from './usePages';
 
 function extractTextFromContentBlocks(responsePayload: any): string {
     if (!responsePayload || typeof responsePayload !== 'object') return '';
@@ -65,20 +64,6 @@ function extractFinalText(steps: ConversationStep[]): string {
 }
 
 /**
- * The child a ``run_sub_agent`` step delegated to, from the same job's nested
- * list. The server sends both halves of the link — ``child_job_uuid`` on the
- * step, the job in ``sub_agent_jobs`` — so the block renders at the point in
- * the transcript where it was actually started, not appended at the end.
- */
-function findSubAgentJob(
-    step: ConversationStep,
-    subAgentJobs: ConversationJob[]
-): ConversationJob | undefined {
-    if (!step.child_job_uuid) return undefined;
-    return subAgentJobs.find(job => job.uuid === step.child_job_uuid);
-}
-
-/**
  * A job's steps as the transcript draws them, its held calls among them.
  *
  * A held call is in the history twice: as a `waiting` step, and as a pending
@@ -96,33 +81,14 @@ function mapSteps(job: ConversationJob, labels: ChatLabels, language?: string): 
             cards.delete(card.id);
             continue;
         }
-        if (step.step_type === 'run_sub_agent') {
-            const child = findSubAgentJob(step, job.sub_agent_jobs ?? []);
-            messageSteps.push({
-                id: step.uuid,
-                type: 'sub-agent',
-                // Unnamed: the block shows the label `subAgentName`.
-                agentName: child?.agent?.name || undefined,
-                // Recursive: a sub-agent may itself have delegated. Bounded by
-                // MAX_SUB_AGENT_DEPTH server-side, so this cannot run away.
-                subSteps: child ? mapSteps(child, labels, language) : [],
-                content: child ? extractFinalText(child.steps) : '',
-                // Never `waiting`: the platform leaves the step `running` while
-                // its child waits, and the child's own step says for what.
-                toolStatus:
-                    step.status === 'completed'
-                        ? 'completed'
-                        : step.status === 'running'
-                            ? 'running'
-                            : 'failed',
-            });
-        } else if (step.step_type === 'tool_call') {
+        if (step.step_type === 'tool_call') {
             // A host request from before ADR-024 was the platform asking this
             // browser about its tools, not a tool call, and never drew a row.
             if (isLegacyHostRequest(step.tool_slug)) continue;
             messageSteps.push({
                 id: step.uuid,
-                type: 'tool-call',
+                // A call that works through another session is a row of its own.
+                type: step.dispatch_mode === 'session' ? 'session' : 'tool-call',
                 // The platform's name, as recorded: the name shown is worked
                 // out from the slug when the row is drawn — the host's `tools`
                 // first, in the chat's language (`resolveToolDisplayName`).
@@ -131,8 +97,7 @@ function mapSteps(job: ConversationJob, labels: ChatLabels, language?: string): 
                 toolSlug: step.tool_slug || undefined,
                 toolArgs: step.tool_input,
                 toolResult: step.tool_output,
-                // Three-way, matching the sub-agent branch above. A two-way
-                // completed/failed split was survivable only while the history
+                // Three-way. A two-way completed/failed split was survivable only while the history
                 // read hid unfinished jobs: now that a live turn is returned,
                 // collapsing 'running' into 'failed' would draw every tool call
                 // in flight as a red error on reload. A completed call whose
@@ -202,7 +167,7 @@ function describeRecordedCheckIn(toolInput: any): LocalizedText {
     return ({ format }) => format.label(format.labels.checkInRecorded, { duration: format.duration(elapsed) });
 }
 
-function approvalSteps(
+export function approvalSteps(
     approvals: PendingApproval[] | undefined,
     labels: ChatLabels,
     language?: string,
@@ -237,7 +202,7 @@ function approvalSteps(
         // The card's title is the tool's name, worked out when drawn.
         const describe: LocalizedText = ({ format, toolName }) => describeApprovalRequest(
             approval.tool_slug, approval.tool_input, approval.dispatch_mode, format.labels,
-            toolName(approval.tool_slug, rawName),
+            toolName(approval.tool_slug, rawName), approval.to_session,
         );
         return {
             id: approval.approval_uuid,
@@ -272,22 +237,6 @@ function figuresOf(job: ConversationJob): UsageFigures {
 }
 
 /**
- * Every sub-agent under a job, recursively, each with its own totals. A turn's
- * cost is the root job plus all of these — the nested ``sub_agent_jobs`` are
- * what the Archiver stamped for the runs this turn started.
- */
-function collectSubAgentRuns(jobs: ConversationJob[], into: Record<string, RunUsage>): void {
-    for (const child of jobs) {
-        into[child.uuid] = {
-            agentName: child.agent?.name ?? null,
-            figures: figuresOf(child),
-            context: contextOf(child),
-        };
-        collectSubAgentRuns(child.sub_agent_jobs ?? [], into);
-    }
-}
-
-/**
  * Where a run's last prompt sat against its model's window: the last LLM
  * step's input tokens over the job's ``context_window`` (null when the model's
  * limit is not seeded, so no ratio and no bar).
@@ -304,39 +253,20 @@ function contextOf(job: ConversationJob): ContextFigures {
     };
 }
 
-function usageFromJob(job: ConversationJob): {
-    usage: UsageFigures | null;
-    context: ContextFigures | null;
-    subAgentRuns: Record<string, RunUsage> | undefined;
-    tree: TreeFigures | null;
-} {
+function usageFromJob(job: ConversationJob): { usage: UsageFigures | null; context: ContextFigures | null } {
     if (job.total_credits_charged === null && job.total_input_tokens === null) {
-        return { usage: null, context: null, subAgentRuns: undefined, tree: null };
+        return { usage: null, context: null };
     }
-    const usage = figuresOf(job);
-    const subAgentRuns: Record<string, RunUsage> = {};
-    collectSubAgentRuns(job.sub_agent_jobs ?? [], subAgentRuns);
-    const children = Object.values(subAgentRuns);
-    // No Redis counter to read after the fact; the tree's spend is the sum of
-    // what the Archiver stamped on every run in it.
-    const tree: TreeFigures | null = children.length > 0
-        ? {
-            credits_spent: children.reduce((sum, run) => sum + run.figures.credits_charged, usage.credits_charged),
-            max_tree_credits: null,
-        }
-        : null;
     // The last LLM step's prompt is the most recent measure of the window.
-    const context = contextOf(job);
-    return { usage, context, subAgentRuns: children.length > 0 ? subAgentRuns : undefined, tree };
+    return { usage: figuresOf(job), context: contextOf(job) };
 }
 
 /**
  * Which job each held approval must be answered against.
  *
  * The orchestrator binds an approval to the job that opened it and drops a
- * verdict claiming any other, so a gate opened inside a sub-agent is settled
- * against the **child** — the same routing rule as a client tool result. A live
- * gate carries its job on the event; a recovered one has only this.
+ * verdict claiming any other. A live gate carries its job on the event; a
+ * recovered one has only this.
  */
 export function collectPendingApprovals(
     jobs: ConversationJob[]
@@ -346,49 +276,8 @@ export function collectPendingApprovals(
         for (const approval of job.pending_approvals ?? []) {
             byApproval.set(approval.approval_uuid, job.uuid);
         }
-        for (const [uuid, owner] of collectPendingApprovals(job.sub_agent_jobs ?? [])) {
-            byApproval.set(uuid, owner);
-        }
     }
     return byApproval;
-}
-
-/**
- * Each job's turn: the top of the chain of jobs that started it
- * (`triggered_by_job_uuid`), over the conversation's jobs and their nested
- * sub-agents — the platform's `root_job_uuid`, which every job of a turn
- * shares, a handoff child's included.
- *
- * A handoff child is listed at the top level of the history, beside the job
- * that handed over; live, the stream keeps the turn the parent's (a handoff
- * child is a sub-agent there). Until 2026-10-14 its reloaded answer was keyed
- * by its own job, so its blocks were one row from the transcript and another
- * from the platform's index (`turn_job_uuid`) in the files panel, and a host
- * offered to save again a block already saved against the turn. A parent the
- * history does not list is still the closest known turn.
- */
-export function turnJobsOf(jobs: ConversationJob[]): Map<string, string> {
-    const parentOf = new Map<string, string | null>();
-    const walk = (list: ConversationJob[]) => {
-        for (const job of list) {
-            parentOf.set(job.uuid, job.triggered_by_job_uuid ?? null);
-            walk(job.sub_agent_jobs ?? []);
-        }
-    };
-    walk(jobs);
-    const turns = new Map<string, string>();
-    parentOf.forEach((_parent, uuid) => {
-        let turn = uuid;
-        const seen = new Set<string>([uuid]);
-        let parent = parentOf.get(turn) ?? null;
-        while (parent && !seen.has(parent)) {
-            seen.add(parent);
-            turn = parent;
-            parent = parentOf.get(turn) ?? null;
-        }
-        turns.set(uuid, turn);
-    });
-    return turns;
 }
 
 /**
@@ -424,21 +313,17 @@ export function jobsToMessageProps(
     language?: string,
 ): MessageProps[] {
     const messages: MessageProps[] = [];
-    const turnOf = turnJobsOf(jobs);
 
     for (const job of jobs) {
-        // An agent-started job has no user message: the *user* did not write its
-        // prompt, another agent did. Rendering it would put words in their
-        // mouth. Its assistant turn still shows, labelled with the agent that
-        // produced it.
-        //
-        // Any parent counts, not only a handoff. A delegated child normally
-        // renders nested inside its parent's turn and never reaches here — but
-        // the server promotes one to top level when its anchor step is missing,
-        // and that job's prompt is one agent's private instructions to another.
-        // Requiring `handoff` too was what let those surface as the user's own
-        // words.
-        const isAgentStartedTurn = Boolean(job.triggered_by_job_uuid);
+        // What another session sent is drawn as that, never as the user's words.
+        const fromSessions = job.session_messages ?? [];
+        fromSessions.forEach((message, index) => messages.push({
+            id: `${job.uuid}-message-${index}`,
+            role: 'system',
+            content: message.text,
+            sessionMessage: message,
+            jobUuid: job.uuid,
+        }));
 
         // User message
         const attachments = job.attachments.map(att => ({
@@ -452,7 +337,7 @@ export function jobsToMessageProps(
             contentType: att.content_type || undefined,
         }));
 
-        if (!isAgentStartedTurn) {
+        if (fromSessions.length === 0 || job.user_prompt || attachments.length > 0) {
             messages.push({
                 id: job.uuid,
                 role: 'user',
@@ -469,32 +354,28 @@ export function jobsToMessageProps(
         if (stop) steps.push(stop);
         const finalText = extractFinalText(job.steps);
 
-        // A handoff *parent* often has nothing to say — it decided to hand over
-        // and stopped. An empty bubble is worse than none.
+        // An empty bubble is worse than none.
         if (!finalText && steps.length === 0) continue;
 
-        const { usage, context, subAgentRuns, tree } = usageFromJob(job);
+        const { usage, context } = usageFromJob(job);
         const startedAt = job.created_at ? new Date(job.created_at) : undefined;
         messages.push({
             id: `${job.uuid}-assistant`,
             role: 'assistant',
             content: finalText,
             // What the live turn learnt from its first frame: the turn a block
-            // in this answer is saved against — a handoff child's is the job
-            // that handed over (`turnJobsOf`).
-            jobUuid: turnOf.get(job.uuid) ?? job.uuid,
+            // in this answer is saved against.
+            jobUuid: job.uuid,
             // When the turn started: what the files panel orders the blocks it
             // finds in this answer by, beside the conversation's files.
             timestamp: startedAt && !Number.isNaN(startedAt.getTime()) ? startedAt : undefined,
             steps,
             // The agent that ran this job, when the history names one. No
-            // stream event names the agent, so a live turn has no sender and
-            // shows `labels.assistantName` until the thread is reloaded.
+            // stream event names the agent, so a live turn has no sender and is
+            // read out as `labels.assistantName` until the thread is reloaded.
             senderName: job.agent?.name,
             usage,
             context,
-            subAgentRuns,
-            tree,
         });
     }
 
@@ -518,6 +399,8 @@ interface ConversationListClient {
     setConversationId: (id: string | null) => void;
     setConversationStarred?: (id: string, starred: boolean) => Promise<ConversationSummary>;
     renameConversation?: (id: string, title: string) => Promise<ConversationSummary>;
+    keepConversation?: (id: string) => Promise<ConversationSummary>;
+    moveConversation?: (id: string, projectUuid: string | null) => Promise<ConversationSummary>;
     deleteConversation?: (id: string) => Promise<void>;
 }
 
@@ -577,7 +460,8 @@ export function withNewestPage(
     const isSame = next.length === shown.length && next.every((summary, index) => {
         const before = shown[index];
         return before.uuid === summary.uuid && before.title === summary.title
-            && before.updated_at === summary.updated_at && before.starred_at === summary.starred_at;
+            && before.updated_at === summary.updated_at && before.starred_at === summary.starred_at
+            && before.project?.uuid === summary.project?.uuid;
     });
     return isSame ? shown : next;
 }
@@ -629,8 +513,20 @@ export interface UseConversationsResult {
      * changes nothing.
      */
     renameConversation: (id: string, title: string) => Promise<void>;
-    /** Searches titles on the server; an empty query ends the search. */
+    /** Puts a hidden session in the list, where the user keeps their chats. */
+    keepConversation: (id: string) => Promise<void>;
+    /** Searches on the server: titles, what the user wrote, and answers. An empty query ends the search. */
     searchConversations: (query: string) => void;
+    /**
+     * Puts the thread in a project, or with `null` in none, and resolves to it as it is
+     * then; rejects when the server refuses, and then moves nothing.
+     */
+    moveConversation: (id: string, projectUuid: string | null) => Promise<ConversationSummary>;
+    /**
+     * The latest conversations of a project, or of none, whose title holds `title`, read
+     * from the server; the list on screen stays as it is.
+     */
+    findConversations: (title: string, projectUuid: string | null) => Promise<ConversationSummary[]>;
 }
 
 /** What `useConversations` reads when it writes into a loaded thread. */
@@ -708,11 +604,7 @@ export function useConversations(
         const nextOffset = offset + PAGE_SIZE;
         try {
             const resp = await listClient.getConversations(nextOffset, PAGE_SIZE, { starred: false });
-            // A conversation that moved up since the first page was read comes again here.
-            setConversations(prev => {
-                const shown = new Set(prev.map(c => c.uuid));
-                return [...prev, ...resp.items.filter(summary => !isStarred(summary) && !shown.has(summary.uuid))];
-            });
+            setConversations(prev => withNextPage(prev, resp.items.filter(summary => !isStarred(summary))));
             setOffset(nextOffset);
             setTotal(resp.pagination.total);
         } catch (e) {
@@ -839,6 +731,27 @@ export function useConversations(
         }
     }, [listClient, findSummary, retitle]);
 
+    const keepConversation = useCallback(async (id: string) => {
+        if (!listClient?.keepConversation) {
+            throw new Error('This client cannot keep a session.');
+        }
+        // One more unstarred row, as `placeConversation` counts one that moved.
+        placeConversation(await listClient.keepConversation(id), true);
+    }, [listClient, placeConversation]);
+
+    const moveConversation = useCallback(async (id: string, projectUuid: string | null) => {
+        if (!listClient?.moveConversation) {
+            throw new Error('This client cannot move conversations.');
+        }
+        const moved = await listClient.moveConversation(id, projectUuid);
+        localChanges.current += 1;
+        const apply = (list: ConversationSummary[]) => list.map(c => (c.uuid === id ? moved : c));
+        setConversations(apply);
+        setStarredConversations(apply);
+        setSearch(prev => ({ ...prev, results: apply(prev.results) }));
+        return moved;
+    }, [listClient]);
+
     const deleteConversation = useCallback(async (id: string) => {
         if (!listClient?.deleteConversation) {
             throw new Error('This client cannot delete conversations.');
@@ -878,6 +791,13 @@ export function useConversations(
             });
     }, [listClient]);
 
+    const findConversations = useCallback(async (
+        title: string, projectUuid: string | null
+    ): Promise<ConversationSummary[]> => {
+        if (!listClient) return [];
+        return (await listClient.getConversations(0, PAGE_SIZE, { title, project: projectUuid })).items;
+    }, [listClient]);
+
     useEffect(() => {
         fetchConversations();
     }, [fetchConversations]);
@@ -901,6 +821,9 @@ export function useConversations(
         deleteConversation,
         setStarred,
         renameConversation,
+        keepConversation,
+        moveConversation,
         searchConversations,
+        findConversations,
     };
 }

@@ -12,15 +12,20 @@ import {
     type SlashToken,
     type TextEdit,
 } from '../../common/skills';
+import type { TextRange } from '../../common/typedToken';
 import { useChatActions, useChatState } from '../../store/hooks';
 import type { SkillPickerEntry } from '../SkillPicker/SkillPicker';
+import { usePickerKeys } from './usePickerKeys';
+import { useTypedToken } from './useTypedToken';
 
-const { useCallback, useEffect, useMemo, useRef, useState } = React;
+const { useCallback, useEffect, useMemo, useState } = React;
 
 export interface SkillPickerOptions {
     text: string;
     /** The composer takes input and the host lists skills. */
     enabled: boolean;
+    /** Parts of the text that are something else: a `/name` in the title of a chat names no skill. */
+    except: readonly TextRange[];
     /** Puts an edited text in the field, with focus and the caret in it. */
     applyEdit: (edit: TextEdit) => void;
 }
@@ -51,38 +56,24 @@ export interface SkillPickerState {
 }
 
 /**
- * The composer's `/`, typed anywhere in the message (since 5.1): when the
- * picker is open and on what, its rows and its keys, and which skill the
- * message runs.
- *
- * Only typing opens it. A caret moved through a `/name` already written — by
- * the arrows or a click — does not, or the picker would take the arrows and
- * Enter from a user reading their own text. Escape closes it for as long as
- * that `/` is being typed: a `/` that means no skill (`5 /day`) is dismissed
- * once, not at every letter.
+ * The composer's `/`, typed anywhere in the message (since 5.1): the picker's
+ * rows, and which skill the message runs. When it is open is `useTypedToken`,
+ * its keys `usePickerKeys`.
  *
  * What runs is read from the text alone, so deleting a `/name` by hand takes
  * the skill off, and pasting or typing one puts it on, picked or not. One
  * skill runs per message: the one picked last, or the first in the text.
  */
-export function useSkillPicker({ text, enabled, applyEdit }: SkillPickerOptions): SkillPickerState {
+export function useSkillPicker({ text, enabled, except, applyEdit }: SkillPickerOptions): SkillPickerState {
     const skills = useChatState(s => s.skills);
     const status = useChatState(s => s.skillsStatus);
     const canManage = useChatState(s => s.canManageSkills);
     const actions = useChatActions();
 
-    const [typedToken, setTypedToken] = useState<SlashToken | null>(null);
+    const { token, onType, onCaret, openOn, close, dismiss, reset: resetToken } = useTypedToken({
+        text, enabled, sign: '/', tokenAt: slashTokenAt,
+    });
     const [picked, setPicked] = useState<string | null>(null);
-    const [selectedIndex, setSelectedIndex] = useState(0);
-    // Where the `/` is that Escape closed the picker on.
-    const dismissedStartRef = useRef<number | null>(null);
-    // Whether the arrows moved since the query changed: Enter on a query that
-    // matches no skill sends the message, unless the user moved to an action.
-    const navigatedRef = useRef(false);
-
-    // A text the host put in the field may no longer have the token.
-    const token = enabled && typedToken
-        && text.slice(typedToken.start, typedToken.end) === `/${typedToken.query}` ? typedToken : null;
     const isOpen = token !== null;
     const query = token?.query ?? '';
 
@@ -94,12 +85,6 @@ export function useSkillPicker({ text, enabled, applyEdit }: SkillPickerOptions)
         if (canManage) rows.push({ kind: 'manage' });
         return rows;
     }, [isOpen, query, skills, status, canManage]);
-    const activeIndex = Math.min(selectedIndex, Math.max(entries.length - 1, 0));
-
-    useEffect(() => {
-        setSelectedIndex(0);
-        navigatedRef.current = false;
-    }, [isOpen, query]);
 
     // Read again each time the picker opens: the user may have added a skill
     // or switched one off in the host's settings since.
@@ -107,30 +92,18 @@ export function useSkillPicker({ text, enabled, applyEdit }: SkillPickerOptions)
         if (isOpen) void actions.refreshSkills();
     }, [isOpen, actions]);
 
-    const mentions = useMemo(() => skillMentions(text, skills), [text, skills]);
+    const mentions = useMemo(() => skillMentions(text, skills).filter(({ start, end }) => (
+        !except.some(range => range.start <= start && end <= range.end)
+    )), [text, skills, except]);
     const invokedSkill = skillToInvoke(mentions, picked);
     const marks = mentions.filter(({ skill, start }) => skill === invokedSkill && start !== token?.start);
 
-    const close = useCallback(() => setTypedToken(null), []);
-
-    const onType = useCallback((next: string, caret: number) => {
-        const found = enabled ? slashTokenAt(next, caret) : null;
-        if (found && found.start === dismissedStartRef.current) return;
-        dismissedStartRef.current = null;
-        setTypedToken(found);
-    }, [enabled]);
-
-    const onCaret = useCallback((caret: number) => {
-        setTypedToken(current => (current && current.end !== caret ? null : current));
-    }, []);
-
     const openAt = useCallback((caret: number) => {
-        dismissedStartRef.current = null;
         const here = slashTokenAt(text, caret);
         const edit = here ? { text, caret } : insertSlash(text, caret);
-        setTypedToken(here ?? slashTokenAt(edit.text, edit.caret));
+        openOn(here ?? slashTokenAt(edit.text, edit.caret));
         applyEdit(edit);
-    }, [text, applyEdit]);
+    }, [text, openOn, applyEdit]);
 
     const activate = useCallback((index: number) => {
         const entry = entries[index];
@@ -139,53 +112,33 @@ export function useSkillPicker({ text, enabled, applyEdit }: SkillPickerOptions)
             void actions.refreshSkills();
             return;
         }
-        setTypedToken(null);
+        close();
         if (entry.kind === 'manage') {
             actions.manageSkills();
             return;
         }
         setPicked(entry.skill.name);
         applyEdit(insertSkill(text, token, entry.skill.name));
-    }, [entries, token, actions, applyEdit, text]);
+    }, [entries, token, close, actions, applyEdit, text]);
 
-    const onKey = (event: React.KeyboardEvent): boolean => {
-        if (!token || event.nativeEvent.isComposing) return false;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            if (entries.length === 0) return false;
-            event.preventDefault();
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            navigatedRef.current = true;
-            setSelectedIndex((activeIndex + step + entries.length) % entries.length);
-            return true;
-        }
-        if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) {
-            const offersSkill = entries.some(entry => entry.kind === 'skill');
-            if (entries.length === 0 || (!offersSkill && !navigatedRef.current)) return false;
-            event.preventDefault();
-            activate(activeIndex);
-            return true;
-        }
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            dismissedStartRef.current = token.start;
-            close();
-            return true;
-        }
-        return false;
-    };
+    const { activeIndex, setActiveIndex, onKey } = usePickerKeys({
+        token,
+        count: entries.length,
+        offersMatch: entries.some(entry => entry.kind === 'skill'),
+        activate,
+        dismiss,
+    });
 
     const reset = useCallback(() => {
-        dismissedStartRef.current = null;
-        setTypedToken(null);
+        resetToken();
         setPicked(null);
-    }, []);
+    }, [resetToken]);
 
     return {
         token,
         entries,
         activeIndex,
-        setActiveIndex: setSelectedIndex,
+        setActiveIndex,
         activate,
         invokedSkill,
         marks,

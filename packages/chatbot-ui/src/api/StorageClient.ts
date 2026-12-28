@@ -152,13 +152,13 @@ export class StorageClient {
      * Everything one of the user's conversations holds: its files — uploads,
      * generated files and artifacts, from all its turns — newest first, and
      * the blocks its answers drew (indexed when each turn ended), oldest turn
-     * first and in order within a turn, sub-agents' included. Rejects with
+     * first and in order within a turn. Rejects with
      * status 404 (`CONVERSATION_NOT_FOUND`) for a conversation that is not the
      * user's, or that they deleted.
      *
      * The same block drawn twice is listed twice, and a turn still under way
      * has none yet: a caller showing blocks dedupes them by
-     * `(turn_job_uuid, block_key)`, as the files panel does with the blocks it
+     * `(job_uuid, block_key)`, as the files panel does with the blocks it
      * finds in the transcript. Until 2026-10-14 this resolved to the files alone.
      */
     async listConversationFiles(conversationId: string): Promise<ConversationContents> {
@@ -353,6 +353,38 @@ export class StorageClient {
         await this.request(`/artifacts/${encodeURIComponent(attachmentUuid)}`, { method: 'DELETE' });
     }
 
+    // --- A project's files (since 6.0, platform ADR-026 §8) ---
+
+    /** The authenticated download route for one file of a project. */
+    projectFileDownloadUrl(projectUuid: string, fileUuid: string): string {
+        return `${this.projectFilesUrl(projectUuid)}/${encodeURIComponent(fileUuid)}`;
+    }
+
+    /** A project's files, the newest first: what every chat in it can open. */
+    async listProjectFiles(projectUuid: string): Promise<ConversationFile[]> {
+        return this.normalizeList(listOf(unwrap(await this.requestJson(this.projectFilesUrl(projectUuid)))));
+    }
+
+    /** Add a file to a project. Rejects with 409 `PROJECT_FILES_FULL` when it holds as many as it may. */
+    async addProjectFile(projectUuid: string, file: File): Promise<ConversationFile> {
+        const body = new FormData();
+        body.append('file', file);
+        const data = unwrap(await this.requestJson(this.projectFilesUrl(projectUuid), { method: 'POST', body }));
+        const stored = this.normalize(pickObject(data, ['file']));
+        if (!stored) {
+            throw new StorageRequestError('The storage API stored the file but did not describe it.', 200, null, 'storageBadResponse');
+        }
+        return stored;
+    }
+
+    async removeProjectFile(projectUuid: string, fileUuid: string): Promise<void> {
+        await this.request(this.projectFileDownloadUrl(projectUuid, fileUuid), { method: 'DELETE' });
+    }
+
+    private projectFilesUrl(projectUuid: string): string {
+        return `${this.base.replace(/\/attachments$/, '/projects')}/${encodeURIComponent(projectUuid)}/files`;
+    }
+
     /** The file's bytes, fetched with the user's token. */
     async fetchFile(fileOrUrl: ConversationFile | string): Promise<Blob> {
         const url = typeof fileOrUrl === 'string' ? fileOrUrl : fileOrUrl.download_url;
@@ -420,23 +452,35 @@ export class StorageClient {
 
     /** One file in the library's shape, or `null` for an entry with no identity. */
     private normalize(raw: unknown): ConversationFile | null {
-        return normalizeConversationFile(raw, (job, attachment) => this.fileDownloadUrl(job, attachment));
+        return normalizeConversationFile(
+            raw,
+            (job, attachment) => this.fileDownloadUrl(job, attachment),
+            (project, attachment) => this.projectFileDownloadUrl(project, attachment),
+        );
     }
 }
 
 /**
  * Read one file from a storage API response. Exported for tests and for a host
  * that calls a route of its own and wants the same shape.
+ *
+ * A project's file (6.0) names its project in place of a turn: `null` without
+ * `projectDownloadUrlFor` to build its address with.
  */
 export function normalizeConversationFile(
     raw: unknown,
     downloadUrlFor: (jobUuid: string, attachmentUuid: string) => string,
+    projectDownloadUrlFor?: (projectUuid: string, attachmentUuid: string) => string,
 ): ConversationFile | null {
     if (!raw || typeof raw !== 'object') return null;
     const record = raw as Record<string, unknown>;
-    const attachmentUuid = text(record.attachment_uuid ?? record.uuid ?? record.id);
-    const jobUuid = text(record.job_uuid);
-    if (!attachmentUuid || !jobUuid) return null;
+    const attachmentUuid = text(record.attachment_uuid ?? record.file_id ?? record.uuid ?? record.id);
+    const jobUuid = text(record.job_uuid) || null;
+    const projectUuid = jobUuid ? null : text(record.project_uuid) || null;
+    const downloadUrl = jobUuid
+        ? downloadUrlFor(jobUuid, attachmentUuid)
+        : projectUuid && projectDownloadUrlFor?.(projectUuid, attachmentUuid);
+    if (!attachmentUuid || !downloadUrl) return null;
 
     const isArtifact = record.is_artifact === true || record.is_artifact === 'true';
     const rawKind = text(record.artifact_kind ?? record.kind);
@@ -452,6 +496,7 @@ export function normalizeConversationFile(
     return {
         attachment_uuid: attachmentUuid,
         job_uuid: jobUuid,
+        project_uuid: projectUuid,
         conversation_uuid: text(record.conversation_uuid ?? record.conversation_id) || null,
         conversation_title: text(record.conversation_title) || null,
         filename: text(record.filename ?? record.name) || 'file',
@@ -463,7 +508,7 @@ export function normalizeConversationFile(
         has_spec: record.has_spec === true,
         source,
         created_at: text(record.created_at),
-        download_url: downloadUrlFor(jobUuid, attachmentUuid),
+        download_url: downloadUrl,
         // An artifact is saved by definition; a generated file when the
         // server says a copy of it was; an upload never.
         saved: isArtifact || (source === 'generated' && (record.saved === true || record.saved === 'true')),
@@ -482,10 +527,9 @@ export function normalizeBlockRecord(raw: unknown): BlockRecord | null {
     const record = raw as Record<string, unknown>;
     const uuid = text(record.uuid ?? record.block_uuid ?? record.id);
     const jobUuid = text(record.job_uuid);
-    const turnJobUuid = text(record.turn_job_uuid) || jobUuid;
     const language = text(record.language);
     const blockKey = text(record.block_key);
-    if (!uuid || !turnJobUuid || !language || !blockKey) return null;
+    if (!uuid || !jobUuid || !language || !blockKey) return null;
     const rawKind = text(record.kind) || language;
     const position = Number(record.position);
     const artifactUuids = Array.isArray(record.artifact_uuids)
@@ -493,8 +537,7 @@ export function normalizeBlockRecord(raw: unknown): BlockRecord | null {
         : [];
     return {
         uuid,
-        job_uuid: jobUuid || turnJobUuid,
-        turn_job_uuid: turnJobUuid,
+        job_uuid: jobUuid,
         conversation_uuid: text(record.conversation_uuid) || null,
         conversation_title: text(record.conversation_title) || null,
         language,
@@ -537,7 +580,7 @@ export function normalizeArtifactEntry(
         kind,
         title: text(record.title).trim() || (file ? (file.title ?? file.filename) : (block?.title ?? null)),
         created_at: text(record.created_at) || (file?.created_at ?? block?.created_at ?? ''),
-        job_uuid: text(record.job_uuid) || (file?.job_uuid ?? block?.turn_job_uuid ?? ''),
+        job_uuid: text(record.job_uuid) || (file?.job_uuid ?? block?.job_uuid ?? ''),
         conversation_uuid: text(record.conversation_uuid) || (file?.conversation_uuid ?? block?.conversation_uuid ?? null),
         conversation_title: text(record.conversation_title) || (file?.conversation_title ?? block?.conversation_title ?? null),
         file,

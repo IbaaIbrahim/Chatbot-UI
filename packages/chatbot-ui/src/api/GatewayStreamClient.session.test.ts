@@ -137,7 +137,7 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
     const hostTools = () => ({
         validate_checklist: {
             run: () => ({ is_valid: true }),
-            definition: { description: 'Validate', input_schema: schema, share_with_sub_agents: true },
+            definition: { description: 'Validate', input_schema: schema },
         },
         show_step_output: {
             run: () => ({ success: true }),
@@ -146,8 +146,8 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
     });
 
     const sentByDefault = [
-        { name: 'validate_checklist', description: 'Validate', input_schema: schema, requires_approval: false, share_with_sub_agents: true, defer_loading: false },
-        { name: 'show_step_output', description: 'Show', input_schema: schema, requires_approval: false, share_with_sub_agents: false, defer_loading: false },
+        { name: 'validate_checklist', description: 'Validate', input_schema: schema, requires_approval: false, defer_loading: false },
+        { name: 'show_step_output', description: 'Show', input_schema: schema, requires_approval: false, defer_loading: false },
     ];
 
     it('sends every definition on the job without an agent, and no host_catalogue', async () => {
@@ -174,13 +174,13 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
         expect(form.has('host_catalogue')).toBe(false);
     });
 
-    it('sends defer_loading and the approval gate as each tool sets them, and neither skills nor loads_with', async () => {
+    it('sends defer_loading and the approval gate as each tool sets them, and nothing the platform no longer reads', async () => {
         const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
         client.setTools({
             list_assets: {
                 run: () => ({ rows: [] }),
-                // Fields a 4.x host may still set: dropped, as the platform drops them.
-                definition: { description: 'List assets', input_schema: schema, defer_loading: true, requires_approval: true, skills: ['manage-assets'], loads_with: ['x'] } as any,
+                // Fields a 4.x or 5.x host may still set: dropped, as the platform drops them.
+                definition: { description: 'List assets', input_schema: schema, defer_loading: true, requires_approval: true, skills: ['manage-assets'], loads_with: ['x'], share_with_sub_agents: true } as any,
             },
         });
 
@@ -189,7 +189,7 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
 
         expect(sent).toEqual({
             name: 'list_assets', description: 'List assets', input_schema: schema,
-            requires_approval: true, share_with_sub_agents: false, defer_loading: true,
+            requires_approval: true, defer_loading: true,
         });
     });
 
@@ -227,13 +227,16 @@ describe('GatewayStreamClient — how the application\'s tools reach the platfor
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
         const reserved = { run: () => ({}), definition: { description: 'Not ours', input_schema: schema } };
-        client.setTools({ ...hostTools(), tool_search: reserved, load_skill: reserved, read_file: reserved, run_sub_agent: reserved });
+        client.setTools({
+            ...hostTools(),
+            tool_search: reserved, load_skill: reserved, read_file: reserved, send_user_file: reserved, start_session: reserved,
+        });
 
         const form = await postedForm(client);
         const sent = JSON.parse(String(form.get('client_tools')));
 
         expect(sent.map((tool: { name: string }) => tool.name)).toEqual(['validate_checklist', 'show_step_output']);
-        expect(warn).toHaveBeenCalledTimes(4);
+        expect(warn).toHaveBeenCalledTimes(5);
         warn.mockRestore();
     });
 
@@ -370,5 +373,20 @@ describe('GatewayStreamClient — the skill the user chose (5.1)', () => {
 
         fetchMock.mockClear();
         expect((await postedWith(client, 'hello', { invokedSkill: '  ' })).has('invoked_skill')).toBe(false);
+    });
+});
+
+describe('GatewayStreamClient — a chat in a project (6.0)', () => {
+    it('sends the project with a message until it is taken away', async () => {
+        const client = new GatewayStreamClient({ gatewayUrl: GATEWAY_URL });
+        expect((await postedForm(client)).has('project_id')).toBe(false);
+
+        fetchMock.mockClear();
+        client.setProjectId('p-1');
+        expect((await postedForm(client)).get('project_id')).toBe('p-1');
+
+        fetchMock.mockClear();
+        client.setProjectId(null);
+        expect((await postedForm(client)).has('project_id')).toBe(false);
     });
 });
