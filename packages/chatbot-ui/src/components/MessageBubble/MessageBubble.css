@@ -177,22 +177,25 @@
 :root .cb-markdown-content code {
     font-family: 'SFMono-Regular', 'Consolas', 'Liberation Mono', monospace;
     font-size: 0.875em;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--cb-surface-hover);
+    border: 1px solid var(--cb-border-subtle);
     border-radius: 4px;
     padding: 0.15em 0.4em;
 }
 
-.cb-markdown-content pre {
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+/* With `:root` as the rule above: below it, each line of a block had the frame of an inline word. */
+:root .cb-markdown-content pre {
+    /* The first is for a browser without light-dark(). */
+    background: rgba(128, 128, 128, 0.15);
+    background: light-dark(rgba(17, 24, 39, 0.06), rgba(0, 0, 0, 0.3));
+    border: 1px solid var(--cb-border-subtle);
     border-radius: 8px;
     padding: 1em;
     overflow-x: auto;
     margin: 0 0 0.75em;
 }
 
-.cb-markdown-content pre code {
+:root .cb-markdown-content pre code {
     background: none;
     border: none;
     padding: 0;
@@ -642,7 +645,7 @@
 }
 
 .cb-edit-textarea::placeholder {
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--cb-text-tertiary);
 }
 
 .cb-edit-actions {

@@ -30,7 +30,7 @@
 }
 
 .cb-sidebar-delete-btn:hover {
-    color: #ef4444;
+    color: var(--cb-status-failed);
     background: rgba(239, 68, 68, 0.1);
 }
 
@@ -88,12 +88,7 @@
 }
 
 :root .cb-sidebar-nav-item.active {
-    background: var(--cb-accent-tint-12);
-}
-
-[data-theme='dark'] .cb-sidebar-nav-item.active,
-.cb-chat-container:not([data-theme='light']) .cb-sidebar-nav-item.active {
-    background: var(--cb-accent-tint-24);
+    background: var(--cb-accent-tint-chosen);
 }
 
 .cb-sidebar-nav-primary {
