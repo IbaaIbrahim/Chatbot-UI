@@ -149,7 +149,7 @@ closure to capture: every call acts on the current state.
 | `saveArtifact(jobUuid, file, options?)` | `saveFile` with `isArtifact: true` — listed under "Artifacts". A block's Save passes its `blockKey` prop (`options.blockKey`), which marks that block "Saved". |
 | `saveGeneratedFile(attachmentUuid)` | Saves a file the application generated (an export) as an artifact: the storage API copies it. Resolves to the copy (the existing one when saved before); rejects with the server's reason (409 `NOT_GENERATED` for an upload or an artifact), or at once without a storage API. |
 | `deleteArtifact(attachmentUuid)` | Deletes one of the user's artifacts; rejects when the server refuses. |
-| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; name it in `text` too, as `/name` anywhere (`skillPrompt(name, args)` puts it first). |
+| `sendMessage(text, attachedFiles?, options?)` | Sends a message in the active conversation (a new one when none is active). With files, `text` may be empty. `options.invokedSkill` (5.1) sends the skill the user chose as the job's `invoked_skill`; name it in `text` too, as `/name` anywhere (`skillPrompt(name, args)` puts it first). |
 | `stopTurn()`, `retryTurn()`, `continueTurn()` | The turn in progress or the one that failed. |
 | `confirmApproval(uuid)`, `rejectApproval(uuid)` | Answers a held tool call. |
 | `submitQuestionnaire(formattedAnswers)` | Answers an `ask_user_questions` call. |
