@@ -1252,6 +1252,8 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
     // they put it. A host may send one its text does not name: then a chip.
     const invokedSkill = role === 'user' && props.invokedSkill ? props.invokedSkill : null;
     const skillIsInText = invokedSkill !== null && skillMentions(displayContent, [{ name: invokedSkill }]).length > 0;
+    // Files alone, or a skill alone: the message is what is above, and has no bubble.
+    const hasNoWords = role === 'user' && displayContent === '';
     const hasFiredCompleteRef = useRef(false);
     const legacyBubbleRef = useRef<HTMLDivElement>(null);
     const [selectionPopup, setSelectionPopup] = useState<{ text: string; top: number; left: number } | null>(null);
@@ -1464,7 +1466,7 @@ const LegacyMessageBubble: React.FC<MessageProps> = (props) => {
                             </button>
                         </div>
                     </div>
-                ) : displayContent === '' && invokedSkill ? null : (
+                ) : hasNoWords ? null : (
                     <div className={`cb-message-bubble ${role}`}>
                 <div className="cb-markdown-content" dir={estimateDirection(content)}>
                             <MarkdownContent
