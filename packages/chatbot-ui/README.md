@@ -2695,6 +2695,9 @@ sub-agents.
 - In a page that indents every `ul`, the rows of the files panel and the Artifacts view line
   up with their heading.
 
+**6.0.1.** A message of files alone has no empty bubble under them any more; an app has nothing
+to change. A platform from before 2026-12-29 refuses such a message.
+
 ## Migrating from 5.1 (5.2)
 
 Published 2026-12-27. Nothing a 5.1 host does has to change, unless it registers a tool named
